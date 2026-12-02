@@ -24,6 +24,14 @@ import com.sksamuel.elastic4s.requests.searches.queries.matches.{
 }
 import com.sksamuel.elastic4s.requests.common.Operator
 import org.edena.core.store.ValueMapAux.ValueMap
+import org.edena.core.store.aggregation.{
+  Aggregation,
+  AggregationResult,
+  BucketAggregation,
+  FieldAggregation,
+  Filter,
+  Filters
+}
 import org.edena.core.store.{
   And,
   AscSort,
@@ -373,6 +381,37 @@ trait ElasticReadonlyStoreExtra[E, ID] {
     minScore: Option[Double] = None,
     requiredCriterion: Criterion = NoCriterion
   ): Future[Int]
+
+  /**
+   * Aggregates the documents matching the criterion - the same documents `find` and `count` see - store-side, as
+   * Elasticsearch aggregations: metrics (sum, min, max, avg, value count, cardinality, stats, percentiles) and buckets
+   * (terms, date histograms, histograms, ranges, date ranges, filters, filter, missing), nested to any depth, e.g. per
+   * day, per model, the sum of the cost. See [[org.edena.core.store.aggregation.Aggregation]].
+   *
+   * Fails (an [[EdenaDataStoreException]] naming the problem) before any request for an invalid request
+   * ([[org.edena.core.store.aggregation.Aggregation.validate]]: names, sizes, at most `maxBuckets` buckets as far as
+   * that can be told in advance) or a field under a nested path (not supported yet); afterwards e.g. for
+   * Elasticsearch's own bucket limit, or a field that can't be aggregated (a text field, which has no values to
+   * aggregate: use a keyword field).
+   *
+   * A field the index doesn't have is not an error: Elasticsearch answers it as a field no document has a value of (a
+   * sum of 0, no buckets), so check the names of fields that come from outside.
+   *
+   * Dates may be date fields or long fields of epoch millis (as Ada stores them). A long field has UTC only: for a
+   * date histogram in another time zone Elasticsearch needs a date field.
+   *
+   * @param aggregations
+   *   named; the result holds each value under its name
+   * @param maxBuckets
+   *   the buckets the request may produce, at most (Elasticsearch refuses more than 65,536 by default)
+   * @return
+   *   the documents matching the criterion (exact) and the values
+   */
+  def aggregate(
+    criterion: Criterion = NoCriterion,
+    aggregations: Seq[(String, Aggregation)],
+    maxBuckets: Int = Aggregation.DefaultMaxBuckets
+  ): Future[AggregationResult]
 }
 
 object ElasticReadonlyStoreExtra {
@@ -847,6 +886,55 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
       }
       .recover(handleExceptions)
   }
+
+  override def aggregate(
+    criterion: Criterion,
+    aggregations: Seq[(String, Aggregation)],
+    maxBuckets: Int
+  ): Future[AggregationResult] = failedOnThrow {
+    val nestedFields = aggregatedFieldNames(aggregations).filter(name => getNestedPaths(toDBFieldName(name)).nonEmpty).distinct
+
+    val problem =
+      Aggregation.validate(aggregations, maxBuckets).left.toOption.orElse(
+        Option.when(nestedFields.nonEmpty)(
+          s"Aggregations over fields under a nested path are not supported yet: ${nestedFields.mkString(", ")}."
+        )
+      )
+
+    problem match {
+      case Some(message) =>
+        Future.failed(new EdenaDataStoreException(message))
+
+      case None =>
+        // the search `count` runs (the same documents), with the aggregations and no hits
+        val request = createSearchDefinition(criterion)
+          .size(0)
+          .trackTotalHits(true)
+          .aggs(ElasticAggregations.toElastic(aggregations, toQuery, toDBFieldName))
+
+        client
+          .execute(request)
+          .map { response =>
+            val result = getResultOrError(response, "aggregate")
+            AggregationResult(result.totalHits, ElasticAggregations.parse(aggregations, result.aggregationsAsMap))
+          }
+          .recover(handleExceptions)
+    }
+  }
+
+  // the fields the aggregations read (not their criteria's: queries on nested fields are wrapped already)
+  private def aggregatedFieldNames(aggregations: Seq[(String, Aggregation)]): Seq[String] =
+    aggregations.flatMap { case (_, aggregation) =>
+      val own = aggregation match {
+        case a: FieldAggregation => List(a.fieldName)
+        case _: Filters | _: Filter => Nil
+      }
+      val inner = aggregation match {
+        case a: BucketAggregation => aggregatedFieldNames(a.aggregations)
+        case _ => Nil
+      }
+      own ++ inner
+    }
 
   override def findAsValueMapOmni(
     criterion: Criterion,
