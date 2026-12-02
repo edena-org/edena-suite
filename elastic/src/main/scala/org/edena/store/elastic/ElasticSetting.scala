@@ -47,14 +47,17 @@ case class FuzzySearchSettings(
 /**
  * Settings for full-text search in hybrid queries.
  *
- * @param searchType Type of full-text search (match, match_phrase, multi_match)
- * @param operator Boolean operator for terms: And requires all terms, Or requires any (default: Or)
- * @param fuzziness Fuzziness for typo tolerance: "AUTO", "0", "1", "2" (optional)
+ * @param searchType Type of full-text search (match, match_phrase, multi_match, simple_query_string)
+ * @param operator Boolean operator for terms: And requires all terms, Or requires any (default: Or). For
+ *                 simple_query_string, the operator between the words with none between them (its default_operator)
+ * @param fuzziness Fuzziness for typo tolerance: "AUTO", "0", "1", "2" (optional). Not for simple_query_string, which
+ *                  has none for the whole query: a word gets it in the query itself (`word~1`)
  * @param prefixLength Minimum prefix length for fuzzy matching (optional)
  * @param maxExpansions Maximum number of fuzzy expansions (optional)
  * @param minimumShouldMatch Minimum number of terms that should match, e.g., "2", "75%" (optional)
  * @param analyzer Text analyzer to use (optional)
  * @param boost Boost factor for full-text score (optional)
+ * @param simpleQueryString Settings of a simple_query_string search only (its operators, leniency)
  */
 case class FullTextSearchSettings(
   searchType: FullTextSearchType.Value = FullTextSearchType.Match,
@@ -64,8 +67,54 @@ case class FullTextSearchSettings(
   maxExpansions: Option[Int] = None,
   minimumShouldMatch: Option[String] = None,
   analyzer: Option[String] = None,
-  boost: Option[Double] = None
+  boost: Option[Double] = None,
+  simpleQueryString: SimpleQueryStringSettings = SimpleQueryStringSettings()
 )
+
+/**
+ * Settings of a `simple_query_string` search ([[FullTextSearchType.SimpleQueryString]]).
+ *
+ * @param operators
+ *   The operators a search expression may use (all by default). One left out isn't an operator: its characters are
+ *   read as text. E.g. for expressions typed by end users, leave out `Prefix` and `Fuzzy`, whose `a*` and `word~2` can
+ *   expand to many terms.
+ * @param lenient
+ *   Whether a value that doesn't fit a searched field's type, e.g. a word for a numeric field, matches nothing (the
+ *   default) or fails the search. A malformed expression never fails: Elasticsearch ignores its invalid parts.
+ */
+case class SimpleQueryStringSettings(
+  operators: Set[SimpleQueryStringOperator] = SimpleQueryStringOperator.values,
+  lenient: Boolean = true
+)
+
+/**
+ * An operator of a `simple_query_string` search expression.
+ *
+ * @param flag
+ *   Its name among Elasticsearch's `flags`
+ */
+sealed abstract class SimpleQueryStringOperator(val flag: String)
+
+object SimpleQueryStringOperator {
+  case object And extends SimpleQueryStringOperator("AND")               // +
+  case object Or extends SimpleQueryStringOperator("OR")                 // |
+  case object Not extends SimpleQueryStringOperator("NOT")               // -
+  case object Phrase extends SimpleQueryStringOperator("PHRASE")         // "..."
+  case object Prefix extends SimpleQueryStringOperator("PREFIX")         // word*
+  case object Precedence extends SimpleQueryStringOperator("PRECEDENCE") // (...)
+  case object Escape extends SimpleQueryStringOperator("ESCAPE")         // \
+  case object Whitespace extends SimpleQueryStringOperator("WHITESPACE") // whitespace separates the words
+  case object Fuzzy extends SimpleQueryStringOperator("FUZZY")           // word~N
+  case object Near extends SimpleQueryStringOperator("NEAR")             // "..."~N
+  case object Slop extends SimpleQueryStringOperator("SLOP")             // "..."~N (the same as Near)
+
+  // in the order the flags are listed in a query
+  private[elastic] val ordered: Seq[SimpleQueryStringOperator] =
+    Seq(And, Or, Not, Phrase, Prefix, Precedence, Escape, Whitespace, Fuzzy, Near, Slop)
+
+  /** All the operators. */
+  val values: Set[SimpleQueryStringOperator] = ordered.toSet
+}
 
 /**
  * Types of full-text search queries.
@@ -74,6 +123,9 @@ object FullTextSearchType extends Enumeration {
   val Match = Value("match")              // Standard full-text search
   val MatchPhrase = Value("match_phrase") // Phrase matching (order matters)
   val MultiMatch = Value("multi_match")   // Search across multiple fields
+  // A search expression over the fields, e.g. `dog | cat | "little person"`: | (or), + (and), - (not), "phrase",
+  // (precedence), prefix*, word~N (fuzzy), "phrase"~N (slop); see SimpleQueryStringQuery
+  val SimpleQueryString = Value("simple_query_string")
 }
 
 /**

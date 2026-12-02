@@ -15,6 +15,17 @@
 
 ### Features
 
+- **Search expressions in full-text search (`simple_query_string`)**: a new full-text search type, `FullTextSearchType.SimpleQueryString`, takes a search expression with operators, e.g. `dog | cat | "little person"`: `|` (or), `+` (and), `-` (not), `"phrase"`, `(...)` (precedence), `prefix*`, `word~N` (fuzzy) and `"phrase"~N` (slop). It works in `findAsValueMapOmni`, `findAsValueMapOmniStream` and `countOmni` as the other types do: its score is added to the kNN part's, and `requiredCriterion` restricts both parts. The settings map to the query's options:
+  - `operator` is the operator between the words with none between them (`default_operator`), e.g. with `And`, `(little person)` requires both words;
+  - `prefixLength` and `maxExpansions` apply to the fuzzy words (`fuzzy_prefix_length`, `fuzzy_max_expansions`);
+  - `minimumShouldMatch`, `analyzer` and `boost` as for the other types;
+  - `fuzziness` is refused: a word gets it in the expression itself (`contract~1`).
+
+  `FullTextSearchSettings` has a new last field for this type only, `simpleQueryString: SimpleQueryStringSettings`:
+  - `operators` are the operators an expression may use (a set of `SimpleQueryStringOperator`s, a sealed class with an object per operator; all by default). One left out is read as text, e.g. leave out `Prefix` and `Fuzzy` for expressions typed by end users, whose `a*` and `word~2` can expand to many terms.
+  - `lenient` (default `true`): a word searched in, e.g., a numeric field matches nothing instead of failing the search.
+
+  The default search type is still `Match`, so existing searches don't change. Source-compatible; dependants must recompile.
 - **Elasticsearch stores without dependency injection, per tenant and as its user**:
   - `ElasticClientFactory(settings)` creates a client from `ElasticClientSettings`: host, port, scheme, a username and password or an API key (`apiKey`), the cluster's other nodes (`additionalNodes`) and timeouts. The defaults are `http://localhost:9200`, no credentials and 10-minute timeouts, and `ElasticClientSettings.fromConfig` reads the config's `elastic` block (new keys: `scheme`, `api_key`, `additional_nodes`). What the settings don't cover, e.g. an own `SSLContext` or a proxy, is set on the HTTP client: `ElasticClientFactory(settings, customizeHttpClient)`. The caller closes the client. `ElasticClientProvider` (Guice) now creates its client with the factory, as before.
   - `ElasticClientFactory.runAs(client, user)`: a client whose requests run as another Elasticsearch user (the `es-security-runas-user` header), over the given client's connections. The client's user needs the `run_as` privilege for that user.
@@ -25,6 +36,7 @@
 
 ### Fixes
 
+- **Omni search calls fail their `Future`** when their request can't be built (e.g. a setting a query can't take), rather than throwing from the call, as an error from Elasticsearch does.
 - **Flush and refresh check Elasticsearch's answer**: `flushOps` and `refresh` ignored it, so an error (e.g. no privilege for the index) passed as a success. They now fail on it; a missing index still passes, as it has nothing to flush or refresh.
 
 ### Dependencies

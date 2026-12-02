@@ -133,6 +133,7 @@ The project follows a clear dependency hierarchy:
 - String <-> Text changes the Elasticsearch mapping type, which can't be done in place: `convertStringAndTextFields` refuses it for Elasticsearch data sets (use the Change field types transformation); Mongo/cache convert in place. Indices created by a 1.2.0 pre-release build (keyword + `<field>.text`) must be rebuilt.
 - `reindex` fails if any document wasn't copied; never delete a source index based on a reindex or a copy without checking the target's (refreshed) count. Bulk `save`/`update` fail if any item failed (`checkBulkError`): Elasticsearch answers 200 with per-item errors.
 - Omni search `criterion` is a scoring alternative that can widen results. Use `requiredCriterion` for restrictions that must apply to every hit, including kNN hits.
+- Full-text search type `SimpleQueryString` (an expression: `a | b`, `"phrase"`, `-not`, `word~1`) is built by `SimpleQueryStringQuery`, an elastic4s `CustomQuery`, since elastic4s' `SimpleStringQuery` has no `boost` or fuzzy options.
 
 ### Row Function Transformations
 - `RowFunctionTransformation` (spec trait in `models/datatrans/`) computes `outFields` (declared `Field`s) from `inFieldNames` row by row with a `JsonRowFunction` (`services/transformers/rowfunction/`): batched and async, `maxBatchSize`, `isRetryable` and `close` hooks, with `sync`/`async` (a function of a row: `maxBatchSize` 1, so each row is a call of its own) and `batched` factories. It's the extension point for scripts, HTTP or LLM calls; no concrete one exists yet.

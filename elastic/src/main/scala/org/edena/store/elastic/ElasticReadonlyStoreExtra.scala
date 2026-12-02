@@ -42,6 +42,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 
 import scala.concurrent.Future
 import scala.util.Try
+import scala.util.control.NonFatal
 
 /**
  * Extension of a classic readonly repo with some Elastic-specific functionality
@@ -232,7 +233,9 @@ trait ElasticReadonlyStoreExtra[E, ID] {
    *   Optional criteria that boost the score of matching docs (should clause). Not mandatory -
    *   use `requiredCriterion` to restrict the results.
    * @param fullTextFields
-   *   Fields to search for full-text (for multi_match queries)
+   *   Fields to search for full-text (`Match` and `MatchPhrase` search the first). None: `SimpleQueryString`
+   *   searches the index's `index.query.default_field` (all eligible fields by default); the other types search
+   *   `_all`, which Elasticsearch has no more since 7.0, so they find nothing
    * @param vectorField
    *   The dense_vector field for kNN search (optional, required if knnQueryVector is provided)
    * @param fullTextQuery
@@ -336,7 +339,9 @@ trait ElasticReadonlyStoreExtra[E, ID] {
    *   Optional criteria that boost the score of matching docs (should clause). Not mandatory -
    *   use `requiredCriterion` to restrict what is counted. See [[findAsValueMapOmni]].
    * @param fullTextFields
-   *   Fields to search for full-text (for multi_match queries)
+   *   Fields to search for full-text (`Match` and `MatchPhrase` search the first). None: `SimpleQueryString`
+   *   searches the index's `index.query.default_field` (all eligible fields by default); the other types search
+   *   `_all`, which Elasticsearch has no more since 7.0, so they find nothing
    * @param vectorField
    *   The dense_vector field for kNN search (optional)
    * @param fullTextQuery
@@ -398,6 +403,12 @@ object ElasticReadonlyStoreExtra {
 trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, ID] {
 
   this: ElasticReadonlyStore[E, ID] =>
+
+  // what building a request throws (e.g. settings or a criterion a query can't take) fails the returned Future, as an
+  // Elasticsearch error does, rather than the call
+  private def failedOnThrow[T](body: => Future[T]): Future[T] =
+    try body
+    catch { case NonFatal(e) => Future.failed(e) }
 
   override def get(id: ID, sourceFilter: SourceFilter): Future[Option[E]] =
     getAux(id, Some(sourceFilter))
@@ -804,7 +815,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     queryBoost: Option[Double],
     minScore: Option[Double],
     requiredCriterion: Criterion
-  ): Future[Int] = {
+  ): Future[Int] = failedOnThrow {
     val vectorExcludes = vectorField.map(_.split("\\.").last).toSet
 
     // Build the combined query with all components (same logic as findAsValueMapOmni)
@@ -852,7 +863,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     queryBoost: Option[Double],
     minScore: Option[Double],
     requiredCriterion: Criterion
-  ): Future[Seq[KnnResult]] = {
+  ): Future[Seq[KnnResult]] = failedOnThrow {
     val projectionSeq = projection.map(toDBFieldName).toSeq
     val vectorExcludes = vectorField.map(_.split("\\.").last).toSet
 
@@ -918,7 +929,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
   )(
     implicit system: ActorSystem,
     materializer: Materializer
-  ): Future[Source[KnnResult, _]] = {
+  ): Future[Source[KnnResult, _]] = failedOnThrow {
     val projectionSeq = projection.map(toDBFieldName).toSeq
     val vectorExcludes = vectorField.map(_.split("\\.").last).toSet
 
@@ -1221,6 +1232,28 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
             )
           Some(multiMatchQuery)
         }
+
+      case FullTextSearchType.SimpleQueryString =>
+        // no fuzziness of the whole query, rather than one silently ignored
+        require(
+          settings.fuzziness.isEmpty,
+          "simple_query_string has no fuzziness of the whole query: add it to the words in the query (e.g. 'contract~1')."
+        )
+
+        Some(
+          SimpleQueryStringQuery(
+            query = query,
+            fields = fields,
+            operators = settings.simpleQueryString.operators,
+            lenient = settings.simpleQueryString.lenient,
+            defaultOperator = settings.operator.map(_.toString),
+            analyzer = settings.analyzer,
+            minimumShouldMatch = settings.minimumShouldMatch,
+            fuzzyPrefixLength = settings.prefixLength,
+            fuzzyMaxExpansions = settings.maxExpansions,
+            boost = settings.boost
+          )
+        )
     }
   }
 
