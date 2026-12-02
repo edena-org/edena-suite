@@ -41,10 +41,11 @@
   - **Dates** may be date fields of any format or long fields of epoch millis, as Ada stores them. A long field has UTC only: Elasticsearch refuses a date histogram in another time zone for it. The date aggregations answer dates for both, but a `Terms` key is as the field is mapped: an integer for a long field.
   - **Not errors, and not supported**: a field the index doesn't have is answered as a field without values (a sum of 0, no buckets). Fields under a nested path are refused, for now.
 - **Store errors name Elasticsearch's cause**: the message of a failed store call now ends with `caused by: <type>: <reason>` when Elasticsearch reports a cause that isn't among the root causes, e.g. `too_many_buckets_exception`, which came with an empty reason and no root cause. Other messages are unchanged.
+- **Highlights for a full-text query**: `findWithHighlight` takes new last parameters `fullTextQuery`, `fullTextFields` (default: the highlighted field) and `fullTextSettings`, as the omni search does. A returned doc must match the full-text query and the criterion, which then only restricts the docs (a filter, no score); the docs are ordered by the full-text score (unless sorted), and the highlights mark only the full-text query's terms. E.g. for the highlights of a page of omni search hits, pass their ids as the criterion and the same full-text query and settings. Source-compatible; dependants must recompile.
 
 ### Fixes
 
-- **Omni search and aggregate calls fail their `Future`** when their request can't be built (e.g. a setting a query can't take), rather than throwing from the call, as an error from Elasticsearch does.
+- **Omni search, highlight and aggregate calls fail their `Future`** when their request can't be built (e.g. a setting a query can't take), rather than throwing from the call, as an error from Elasticsearch does.
 - **Flush and refresh check Elasticsearch's answer**: `flushOps` and `refresh` ignored it, so an error (e.g. no privilege for the index) passed as a success. They now fail on it; a missing index still passes, as it has nothing to flush or refresh.
 
 ### Dependencies

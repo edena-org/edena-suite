@@ -218,4 +218,44 @@ class SimpleQueryStringSearchTest extends AsyncFlatSpec with BeforeAndAfterAll w
       petsCount shouldBe pets.size
     }
   }
+
+  private def highlights(
+    query: String,
+    criterion: org.edena.core.store.Criterion = org.edena.core.store.NoCriterion
+  ) =
+    store.findWithHighlight(
+      highlightField = "content",
+      criterion = criterion,
+      projection = Seq("title"),
+      fullTextQuery = Some(query),
+      fullTextSettings = andSettings
+    ).map {
+      _.map { case (valueMap, fragments) =>
+        // the words of a phrase may be marked one by one
+        valueMap.getAs[String]("title").get -> fragments.mkString(" ").replace("</em> <em>", " ")
+      }.toMap
+    }
+
+  it should "highlight the terms of each alternative of the full-text query" in {
+    highlights("cat | \"little person\"").map { titleHighlights =>
+      titleHighlights.keySet shouldBe Set("Dog walk", "Cat chair", "Dog and cat")
+
+      titleHighlights("Dog walk") should include("<em>little person</em>")
+      titleHighlights("Cat chair") should include("<em>cat</em>")
+      titleHighlights("Dog and cat") should include("<em>cat</em>")
+
+      // neither words of the query that don't match as the query has them (not as a phrase), nor other words
+      titleHighlights("Cat chair") should not include ("<em>little</em>")
+      titleHighlights("Cat chair") should not include ("<em>person</em>")
+      all(titleHighlights.values) should not include ("<em>dog</em>")
+    }
+  }
+
+  it should "highlight only the docs matching both the criterion and the full-text query" in {
+    highlights("dog | cat", "title" #-> Seq("Dog walk", "Birds")).map { titleHighlights =>
+      // 'Birds' matches the criterion only
+      titleHighlights.keySet shouldBe Set("Dog walk")
+      titleHighlights("Dog walk") should include("<em>dog</em>")
+    }
+  }
 }

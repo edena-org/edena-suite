@@ -79,6 +79,26 @@ trait ElasticReadonlyStoreExtra[E, ID] {
    */
   def reindex(newIndexName: String): Future[Long]
 
+  /**
+   * Finds the docs matching `criterion`, each with the highlighted fragments of `highlightField`.
+   *
+   * With a full-text query (as for [[findAsValueMapOmni]], e.g. a `simple_query_string` expression), a doc must match
+   * it too, the docs are ordered by its score (unless `sort` is given), and the highlights mark only its terms (it's
+   * the highlight query). The criterion then only restricts the docs (a filter, with no score). E.g. for the
+   * highlights of a page of omni search hits, pass their ids as the criterion and the same full-text query, fields and
+   * settings: a hit that doesn't match the full-text query (found by kNN only) isn't returned.
+   *
+   * @param fuzzySearch
+   *   Whether the criterion's equals on `highlightField` is a fuzzy query
+   * @param fullTextQuery
+   *   The text query for full-text search. None (the default) or an empty one: as without it, the criterion alone
+   *   finds the docs and its terms on `highlightField` are the ones highlighted; `fullTextFields` and
+   *   `fullTextSettings` are then ignored
+   * @param fullTextFields
+   *   The fields of the full-text query; none means `highlightField`
+   * @param fullTextSettings
+   *   Full-text search settings
+   */
   def findWithHighlight(
     highlightField: String,
     criterion: Criterion = NoCriterion,
@@ -87,7 +107,10 @@ trait ElasticReadonlyStoreExtra[E, ID] {
     limit: Option[Int] = None,
     skip: Option[Int] = None,
     fuzzySearch: Boolean = false,
-    fuzzySearchSettings: FuzzySearchSettings = FuzzySearchSettings()
+    fuzzySearchSettings: FuzzySearchSettings = FuzzySearchSettings(),
+    fullTextQuery: Option[String] = None,
+    fullTextFields: Seq[String] = Nil,
+    fullTextSettings: FullTextSearchSettings = FullTextSearchSettings()
   ): Future[Traversable[(ValueMap, Seq[String])]]
 
   def findAsValueMapFuzzy(
@@ -518,17 +541,39 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     limit: Option[Int],
     skip: Option[Int],
     fuzzySearch: Boolean,
-    fuzzySearchSettings: FuzzySearchSettings
-  ): Future[Traversable[(ValueMap, Seq[String])]] = {
-    val fuzzyQueryDef =
+    fuzzySearchSettings: FuzzySearchSettings,
+    fullTextQuery: Option[String],
+    fullTextFields: Seq[String],
+    fullTextSettings: FullTextSearchSettings
+  ): Future[Traversable[(ValueMap, Seq[String])]] = failedOnThrow {
+    val criterionQuery =
       if (fuzzySearch) toQueryFuzzy(criterion, highlightField, fuzzySearchSettings)
       else toQuery(criterion)
+
+    // the full-text query: required and scoring, with the criterion as a filter; also the highlight query (as is: a
+    // highlight query applies to the highlighted field, not nested in its path)
+    val fullTextQueryFields = if (fullTextFields.nonEmpty) fullTextFields else Seq(highlightField)
+    val fullTextQueryDef = fullTextQuery.filter(_.nonEmpty).flatMap(
+      createFullTextQuery(_, fullTextQueryFields, fullTextSettings)
+    )
+
+    val queryDef = fullTextQueryDef match {
+      case Some(ftQuery) =>
+        val mustQuery = ElasticDsl.boolQuery().must(
+          wrapQueryForNestedFields(ftQuery, fullTextQueryFields.map(toDBFieldName))
+        )
+        Some(criterionQuery.map(mustQuery.filter(_)).getOrElse(mustQuery))
+
+      case None =>
+        criterionQuery
+    }
 
     // highlighting
     val addHighlightingDef = (searchDefinition: SearchRequest) =>
       searchDefinition.highlighting {
         ElasticDsl
           .highlight(highlightField)
+          .setIfDefined(_.query(_: Query), fullTextQueryDef)
           .setIfDefined(_.highlighterType(_: String), setting.highlighterType)
           .setIfDefined(_.fragmentSize(_: Int), setting.highlightFragmentSize)
           .setIfDefined(_.fragmentOffset(_: Int), setting.highlightFragmentOffset)
@@ -548,7 +593,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
       limit,
       skip,
       addHighlightingDef,
-      fuzzyQueryDef
+      queryDef
     ).map {
       _.map { case (projectionResults, highlightResults) =>
         (projectionResults, highlightResults.getOrElse(highlightField, Nil))
