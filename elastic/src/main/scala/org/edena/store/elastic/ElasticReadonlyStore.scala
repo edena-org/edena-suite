@@ -549,14 +549,27 @@ abstract class ElasticReadonlyStore[E, ID](
     operationName: String
   ) =
     if (response.isError) {
-      val values = Map(
+      val rootCauses = Option(response.error.rootCause).getOrElse(Nil).map(rc => s"${rc.`type`}: ${rc.reason}")
+
+      // Elasticsearch names some failures only here, with an empty reason and no root cause (e.g. too many buckets of
+      // an aggregation, found when the shards' answers are put together); left out if it only repeats a root cause
+      val causes = Iterator
+        .iterate(Option(response.error.causedBy).flatten)(_.flatMap(cause => Option(cause.causedBy).flatten))
+        .takeWhile(_.isDefined)
+        .take(5)
+        .flatten
+        .map(cause => s"${cause.`type`}: ${cause.reason}")
+        .toSeq
+        .distinct
+        .filterNot(rootCauses.contains)
+
+      val values = Seq(
         "reason" -> response.error.reason,
         "error type" -> response.error.`type`,
-        "root cause" -> response.error.rootCause
-          .map(rc => s"${rc.`type`}: ${rc.reason}")
-          .mkString("; "),
+        "root cause" -> rootCauses.mkString("; "),
         "index" -> response.error.index.getOrElse("N/A")
-      )
+      ) ++ (if (causes.nonEmpty) Seq("caused by" -> causes.mkString("; ")) else Nil)
+
       throw new EdenaDataStoreException(
         s"Elastic search failed while performing '${operationName}' due to ${values
             .map(v => s"${v._1}: ${v._2}")
