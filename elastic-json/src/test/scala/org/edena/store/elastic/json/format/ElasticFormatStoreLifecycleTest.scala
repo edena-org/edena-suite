@@ -1,0 +1,82 @@
+package org.edena.store.elastic.json.format
+
+import com.sksamuel.elastic4s.ElasticClient
+import com.sksamuel.elastic4s.ElasticDsl.keywordField
+import org.edena.store.elastic.{ElasticBaseTest, ElasticIndexAdmin, ElasticSetting, RefreshPolicy}
+import org.scalatest.BeforeAndAfterAll
+import org.scalatest.flatspec.AnyFlatSpec
+
+import java.util.UUID
+import scala.concurrent.ExecutionContext.Implicits.global
+import scala.concurrent.duration._
+import scala.concurrent.{Await, Future}
+
+/**
+ * The keyed format stores' lifecycle: a deleted index forgets its key's store, and a key whose index name isn't exact
+ * gets no store.
+ */
+class ElasticFormatStoreLifecycleTest extends AnyFlatSpec with BeforeAndAfterAll with ElasticBaseTest {
+
+  private val client = instance[ElasticClient[Future]]
+  private val admin = ElasticIndexAdmin(client)
+
+  private def keyedIndexName(key: String) = s"test_format_keyed_$key"
+  private val indexNames = Seq(keyedIndexName("a"))
+
+  private val fields = Seq(keywordField("name"))
+
+  private def await[T](future: Future[T]): T = Await.result(future, 1.minute)
+
+  override def beforeAll(): Unit = {
+    super.beforeAll()
+    await(admin.delete(indexNames))
+  }
+
+  override def afterAll(): Unit = {
+    await(admin.delete(indexNames))
+    super.afterAll()
+  }
+
+  "Keyed format stores" should "forget a key's store once its index is deleted, so the next use creates it again" in {
+    val stores = ElasticFormatStores.keyed[String, ScrollItem, UUID](
+      client,
+      indexName = keyedIndexName,
+      fields = fields,
+      setting = ElasticSetting(saveRefresh = RefreshPolicy.WaitFor, shards = 1, replicas = 0)
+    )
+
+    val store = await(stores("a"))
+    await(store.save(ScrollItem(name = "first")))
+    stores.keys shouldBe Set("a")
+
+    await(store.deleteIndex)
+    stores.keys shouldBe empty
+    await(admin.exists(keyedIndexName("a"))) shouldBe false
+
+    // created again, with the mapping (not by a save into a missing index, with dynamic mappings)
+    val recreated = await(stores("a"))
+    recreated should not be theSameInstanceAs(store)
+    await(admin.exists(keyedIndexName("a"))) shouldBe true
+    // by index, then by field
+    val nameMapping = await(recreated.getMappings)(keyedIndexName("a"))("name").asInstanceOf[Map[String, Any]]
+    nameMapping("type") shouldBe "keyword"
+    await(recreated.count()) shouldBe 0
+  }
+
+  it should "give a key whose index name isn't exact a failed store, and keep nothing for it" in {
+    val stores = ElasticFormatStores.keyed[String, ScrollItem, UUID](
+      client,
+      indexName = key => s"test_format_keyed_$key",
+      fields = fields
+    )
+
+    // a wildcard, a list, a URL fragment, a path
+    Seq("*", "a,b", "a#b", "a/b").foreach { key =>
+      withClue(s"key '$key': ") {
+        val failure = intercept[IllegalArgumentException](await(stores(key)))
+        failure.getMessage should include("exact index name")
+      }
+    }
+    stores.keys shouldBe empty
+  }
+}

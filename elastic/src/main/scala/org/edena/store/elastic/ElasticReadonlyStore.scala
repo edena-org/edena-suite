@@ -824,9 +824,19 @@ abstract class ElasticReadonlyStore[E, ID](
   override def exists(id: ID): Future[Boolean] =
     count(EqualsCriterion(identityName, id)).map(_ > 0)
 
+  /**
+    * The client the index is managed with: its existence check, its creation (with the wait for its health) and its
+    * mapping updates. By default the store's client. A store whose requests run as another user (see
+    * [[ElasticClientFactory.runAs]]) overrides it with the shared client: waiting for a new index's health needs the
+    * cluster's `monitor` privilege, which e.g. a tenant's role (with index privileges only) lacks. Documents, and the
+    * index's deletion, always go through the store's client, so they stay subject to its user's privileges.
+    */
+  protected def adminClient: ElasticClient[Future] = client
+
+  // Fails with ElasticIndexAlreadyExistsException if the index exists
   protected def createIndex: Future[_] =
     for {
-      createResponse <- client execute {
+      createResponse <- adminClient execute {
         ElasticDsl
           .createIndex(indexName)
           .shards(setting.shards)
@@ -835,16 +845,22 @@ abstract class ElasticReadonlyStore[E, ID](
           .indexSetting("max_result_window", unboundLimit)
           .indexSetting("mapping.total_fields.limit", setting.indexFieldsLimit)
       }
-      _ = checkError(createResponse, "createIndex")
+      _ = try {
+        checkError(createResponse, "createIndex")
+      } catch {
+        // the same failure (and message), as a type of its own
+        case e: EdenaDataStoreException if createResponse.error.`type` == "resource_already_exists_exception" =>
+          throw new ElasticIndexAlreadyExistsException(e.getMessage)
+      }
       // Wait for the index shards to become available (yellow status = primary shards allocated)
-      healthResponse <- client execute {
+      healthResponse <- adminClient execute {
         ElasticDsl.clusterHealth(indexName).waitForStatus(HealthStatus.Yellow).timeout("60s")
       }
       _ = checkError(healthResponse, "waitForIndexHealth")
     } yield ()
 
   protected def existsIndex: Future[Boolean] =
-    client execute {
+    adminClient execute {
       ElasticDsl.indexExists(indexName)
     } map { response =>
       val result = getResultOrError(response, "existsIndex")
@@ -858,23 +874,32 @@ abstract class ElasticReadonlyStore[E, ID](
   // drifted to an incompatible type throws (mapper cannot be changed). Opt in deliberately.
   // TODO: remove result
   protected def createIndexIfNeeded(syncMappings: Boolean = false): Unit =
-    result(
-      for {
-        exists <- existsIndex
+    result(ensureIndexAux(syncMappings), 2.minutes)
 
-        _ <-
-          if (!exists) createIndex
-          else if (syncMappings) syncMapping
-          else Future(())
-      } yield (),
-      2.minutes
-    )
+  /**
+    * Creates the index with the current mapping (`fieldDefs`) if it doesn't exist; otherwise, with `syncMappings`, puts
+    * the mapping into it (adds new fields; a changed field type fails, Elasticsearch can't change it in place). An index
+    * created meanwhile, e.g. by another process, counts as an existing one.
+    *
+    * Through the store's (overridable) `existsIndex`, `createIndex` and `syncMapping`.
+    */
+  protected def ensureIndexAux(syncMappings: Boolean): Future[Unit] =
+    existsIndex.flatMap { exists =>
+      if (!exists)
+        createIndex.map(_ => ()).recoverWith {
+          case _: ElasticIndexAlreadyExistsException => if (syncMappings) syncMapping else Future.unit
+        }
+      else if (syncMappings)
+        syncMapping
+      else
+        Future.unit
+    }
 
   // sync (add/update) the existing index mapping to match fieldDefs,
   // e.g. after new fields are introduced
   protected def syncMapping: Future[Unit] =
     if (fieldDefs.nonEmpty)
-      client execute {
+      adminClient execute {
         ElasticDsl.putMapping(Indexes(indexName)).properties(fieldDefs.toSeq)
       } map { response =>
         checkError(response, "putMapping (field-defs sync)")

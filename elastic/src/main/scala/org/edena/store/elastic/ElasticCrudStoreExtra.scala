@@ -29,3 +29,19 @@ trait ElasticCrudStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtraImpl[E, 
 }
 
 trait ElasticCrudExtraStore[E, ID] extends CrudStore[E, ID] with ElasticCrudStoreExtra[E, ID]
+
+/**
+  * A CRUD store over one index, with the Elasticsearch extras, which creates its index when asked rather than in its
+  * constructor (see e.g. `ElasticFormatStores` in edena-store-elastic-json).
+  */
+trait ElasticIndexStore[E, ID] extends ElasticCrudExtraStore[E, ID] {
+
+  def indexName: String
+
+  /**
+    * Creates the index with the store's mapping if it doesn't exist; otherwise, with `syncMappings`, puts the mapping
+    * into it (adds new fields; a changed field type fails). An index created meanwhile, e.g. by another process,
+    * counts as an existing one.
+    */
+  def ensureIndex(syncMappings: Boolean = false): Future[Unit]
+}

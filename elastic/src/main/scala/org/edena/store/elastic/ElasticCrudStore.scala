@@ -119,7 +119,7 @@ abstract class ElasticCrudStore[E, ID](
     if (fieldsToPut.isEmpty)
       Future(())
     else
-      client execute {
+      adminClient execute {
         ElasticDsl.putMapping(Indexes(indexName)).properties(fieldsToPut)
       } map { response =>
         checkError(response, "putMapping (field update)")
@@ -133,6 +133,7 @@ abstract class ElasticCrudStore[E, ID](
     fieldDefs.filter(field => fieldNameSet.contains(field.name)).toSeq
   }
 
+  // through the store's client (not the admin one): a deletion stays subject to the store's user's privileges
   protected def deleteIndexAux: Future[_] =
     client execute {
       ElasticDsl.deleteIndex(indexName)
@@ -141,6 +142,7 @@ abstract class ElasticCrudStore[E, ID](
       ()
     }
 
+  // Deletes the index (as the store's user) and creates it again (with the admin client, see adminClient)
   override def deleteAll: Future[Unit] = {
     for {
       indexExists <- existsIndex

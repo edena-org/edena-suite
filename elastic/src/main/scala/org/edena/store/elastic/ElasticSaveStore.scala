@@ -1,6 +1,6 @@
 package org.edena.store.elastic
 
-import com.sksamuel.elastic4s.ElasticDsl
+import com.sksamuel.elastic4s.{ElasticDsl, Response}
 import com.sksamuel.elastic4s.requests.indexes.IndexRequest
 import org.edena.core.Identity
 import org.edena.core.store._
@@ -73,14 +73,23 @@ abstract class ElasticSaveStore[E, ID](
     }
 
   override def flushOps = {
-    client execute ElasticDsl.flushIndex(indexName) map (_ => ())
+    client execute ElasticDsl.flushIndex(indexName) map (checkUnlessNoIndex(_, "flush"))
   }.recover(
     handleExceptions
   )
 
   protected def refreshAux = {
-    client execute ElasticDsl.refreshIndex(indexName) map (_ => ())
+    client execute ElasticDsl.refreshIndex(indexName) map (checkUnlessNoIndex(_, "refresh"))
   }.recover(
     handleExceptions
   )
+
+  // Elasticsearch answers an error (e.g. no privilege for the index) with a successful response: fails on it, except a
+  // missing index, which has nothing to flush or refresh
+  private def checkUnlessNoIndex(
+    response: Response[_],
+    operationName: String
+  ): Unit =
+    if (response.isError && response.error.`type` != "index_not_found_exception")
+      checkError(response, operationName)
 }
