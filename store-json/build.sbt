@@ -15,7 +15,3 @@ libraryDependencies ++= Seq(
   "org.reactivemongo" %% "reactivemongo-bson-api" % Versions.reactivemongo  exclude("org.slf4j", "slf4j-api"),             // because of BSONObjectID
   "org.reactivemongo" %% "reactivemongo-play-json-compat" % Versions.reactivemongoPlay exclude("org.slf4j", "slf4j-api"),
 )
-
-dependencyOverrides ++= Seq(
-  "org.slf4j" % "slf4j-api" % "1.7.21"
-)

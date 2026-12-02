@@ -20,9 +20,12 @@ routesImport ++= Seq(
 
 libraryDependencies ++= Seq(ehcache)
 
+// pac4j 6.3 asks for Jackson 2.19: excluded, also from the published POM; the suite's version is declared below
+val pac4jJacksonExclusions = Seq(ExclusionRule("com.fasterxml.jackson.core"), ExclusionRule("com.fasterxml.jackson.datatype"))
+
 libraryDependencies ++= Seq(
-  "org.pac4j" %% "play-pac4j" % Versions.playPac4j,
-  "org.pac4j" % "pac4j-oidc" % Versions.pac4jOidc,
+  "org.pac4j" %% "play-pac4j" % Versions.playPac4j excludeAll (pac4jJacksonExclusions: _*),
+  "org.pac4j" % "pac4j-oidc" % Versions.pac4jOidc excludeAll (pac4jJacksonExclusions: _*),
 
   "org.reactivemongo" %% "play2-reactivemongo" % Versions.playMongo,  // Mongo Play
   "com.typesafe.play" %% "play-mailer" % Versions.playMailer,         // to send emails
@@ -51,7 +54,9 @@ libraryDependencies ++= Seq(
   "org.webjars.npm" % "apexcharts" % "4.4.0",                       // apexcharts
   "org.webjars.npm" % "echarts" % "5.5.1",                          // echarts (Apache 2.0)
 
-  "org.webjars.npm" % "d3" % "7.9.0" intransitive(),               // d3 v7 (CVE: EOL v3 dropped); intransitive — dist/d3.min.js is a self-contained UMD bundle, no need for the ~30 d3-* sub-webjars
+  // d3 v7 (CVE: EOL v3 dropped). dist/d3.min.js is a self-contained UMD bundle, so none of the ~30 d3-* sub-webjars:
+  // excluded rather than intransitive(), which the published POM doesn't carry
+  "org.webjars.npm" % "d3" % "7.9.0" excludeAll ExclusionRule("org.webjars.npm"),
   "org.webjars.bower" % "Autolinker.js" % "0.25.0",                 // to convert links to a-href elements
   "org.webjars" % "jquery-ui" % "1.14.2", // CVE-2022-31160 (checkboxradio XSS); also aligns with jQuery 3.5.1 (1.11.1 predates jQuery 3)
   "org.scalatestplus.play" %% "scalatestplus-play" % Versions.scalatestplusPlay % "test",
@@ -82,7 +87,8 @@ libraryDependencies ++= Seq(
   .exclude("org.slf4j", "slf4j-log4j12")
 )
 
-dependencyOverrides ++= Seq(
+// Declared (not only overridden), so that the published POM brings the suite's version (see the root build.sbt)
+libraryDependencies ++= Seq(
   "com.fasterxml.jackson.module" %% "jackson-module-scala" % Versions.jackson,
   "com.fasterxml.jackson.core" % "jackson-core" % Versions.jackson,
   "com.fasterxml.jackson.core" % "jackson-annotations" % Versions.jackson,
@@ -109,8 +115,9 @@ signedArtifacts := {
   )
 }
 
-// remove the custom conf from the produced jar
+// remove the custom conf from the produced jar and the sources jar
 mappings in (Compile, packageBin) ~= { _.filter(!_._1.getName.endsWith("custom.conf")) }
+mappings in (Compile, packageSrc) ~= { _.filter(!_._1.getName.endsWith("custom.conf")) }
 
 // Asset stages
 

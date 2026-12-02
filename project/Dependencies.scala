@@ -18,12 +18,14 @@ object Dependencies {
     // ada-server/ada-web put Spark, Play, Akka and elastic4s on a single classpath
     val jackson = "2.18.11"
 
-    // Netty (transitive via Akka HTTP, Spark, Ignite, etc.) — pinned to fix CVE-2025-58056/58057/55163
-    val netty = "4.1.127.Final"
+    // Netty (transitive via Spark) — the latest 4.1 release. 4.1.127 was affected by the advisories fixed in 4.1.129-4.1.137,
+    // e.g. CVE-2025-67735 (CRLF injection), CVE-2026-42585 (HTTP request smuggling), CVE-2026-45674 (DNS cache poisoning).
+    // Spark 4.0 stays on the 4.1 line (4.2 from Spark 4.1).
+    val netty = "4.1.140.Final"
 
     // Logback — pinned to fix CVE-2023-6378/6481 (receiver DoS) and CVE-2024-12798/12801 (fixed in 1.5.13+).
-    // Effective runtime was 1.4.14 (ada-server, ml-dl4j) / 1.5.12 (ada-web via play-logback); slf4j 2.0.x already resolves.
-    val logback = "1.5.34"
+    // 1.6.4 is the version Play 2.9.12's play-logback brings (1.5.34 downgraded it). Needs slf4j 2.0.x.
+    val logback = "1.6.4"
 
     // commons-lang3 — pinned to fix CVE-2025-48924 (ClassUtils recursion → StackOverflowError DoS, fixed in 3.18.0).
     // elastic resolved 3.12.0 (vulnerable); ada-server/ada-web already pulled 3.20.0 transitively. Only StringEscapeUtils

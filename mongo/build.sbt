@@ -16,7 +16,3 @@ libraryDependencies ++= Seq(
   .exclude("org.slf4j", "slf4j-api")
   .exclude("com.typesafe.play", "play-json")
 )
-
-dependencyOverrides ++= Seq(
-  "org.slf4j" % "slf4j-api" % "1.7.21"
-)

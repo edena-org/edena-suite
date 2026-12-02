@@ -44,10 +44,6 @@ libraryDependencies ++= Seq(
 //  "org.apache.logging.log4j" % "log4j-to-slf4j" % "2.14.0", // to use slf4j instead of log4j
 )
 
-dependencyOverrides ++= Seq(
-  "org.slf4j" % "slf4j-api" % "1.7.26"
-)
-
 // some of the libs' licenses are not included hence we need to provide them (override) manually
 licenseOverrides := { case DepModuleInfo("commons-io", "commons-io", _) =>
   LicenseInfo(

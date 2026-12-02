@@ -177,6 +177,22 @@ Play Framework web application (main UI)
 - **JSON Integration**: Built-in JSON parsing and generation support
 - **Async Support**: JavaScript async/await functionality
 
+## Using Edena as a dependency
+
+The modules are on Maven Central, e.g. `libraryDependencies += "org.edena" %% "ada-web" % "1.2.0"`.
+
+- **Scala 2.13.18** or later and **Java 17 or 21**. Processes running Spark (e.g. Ada) need Spark's `--add-opens` JVM options (see the [changelog](CHANGELOG.md)).
+- **Copy these version schemes** into your build: Spark 4 and Play 2.9 depend on incompatible versions of these libraries, and sbt refuses to resolve them together (an eviction error). A library's build can't publish them.
+  ```scala
+  ThisBuild / libraryDependencySchemes ++= Seq(
+    "org.scala-lang.modules" %% "scala-parser-combinators" % VersionScheme.Always,
+    "org.scala-lang.modules" %% "scala-xml" % VersionScheme.Always,
+    "com.github.luben" % "zstd-jni" % VersionScheme.Always
+  )
+  ```
+- **`edena-kafka`** needs the Confluent repository: `resolvers += "Confluent" at "https://packages.confluent.io/maven/"`.
+- **Pinned versions**: from 1.3.0, the published modules bring the versions Edena is built and tested with (Jackson 2.18, Netty 4.1.140, Logback 1.6.4). sbt takes the highest version requested, so a library of yours that asks for a higher one (e.g. Jackson 2.19+) wins: pin it back with `dependencyOverrides`. With 1.2.0, copy the `jacksonLibs` and `nettyLibs` overrides of Edena's `build.sbt`, otherwise you get Jackson 2.14 or 2.21 and Netty 4.1.118.
+
 ## Development
 
 ### Build Commands

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+
+### Dependencies
+
+- **The published modules bring the pinned versions**: the build pins Jackson, Netty and Logback with `dependencyOverrides`, which aren't published (neither in the POMs nor in ivy.xml). A downstream build therefore got other versions than Edena is tested with:
+  - Jackson 2.14.3 (play-json's), or 2.21 where elastic4s or pac4j were on the classpath, which Spark 4.0 and Play 2.9 aren't built for. jackson-core 2.14.3 and 2.21.1 are affected by CVE-2026-68494 and CVE-2026-89425 (fixed in 2.18.11).
+  - Netty 4.1.118 (Spark's), affected by CVE-2025-55163, -58056 and -58057 (fixed in 4.1.127).
+
+  Now each module declares these libraries at the pinned versions, and the elastic4s and pac4j dependencies exclude their Jackson (exclusions are published), so a downstream build resolves the same versions as Edena's own, checked for all 16 modules. A downstream build still needs Edena's `libraryDependencySchemes`: see *Using Edena as a dependency* in the README.
+- **Netty 4.1.127 → 4.1.140**, the latest 4.1 release (Spark 4.0 stays on 4.1). 4.1.127 is affected by the advisories fixed in 4.1.129 to 4.1.137, e.g. CVE-2025-67735 (CRLF injection), CVE-2026-42585 (HTTP request smuggling) and CVE-2026-45674 (DNS cache poisoning). A downstream app whose libraries ask for a newer 4.1 than 4.1.127 (e.g. a cloud SDK's 4.1.130) no longer has to pin Netty down to Edena's version.
+- **Logback 1.5.34 → 1.6.4**, the version Play 2.9.12 brings (the 1.5.34 pin downgraded it). `edena-kafka` declared 1.4.14: now the suite's version too.
+- **slf4j 2.0 in all modules**: `core`, `store-json` and `mongo` forced slf4j-api 1.7 in this build only. Logback 1.3+ doesn't bind to it, so these modules' tests logged nothing. A downstream build already got slf4j 2.0.
+- **d3 sub-webjars**: `ada-web`'s d3 webjar was `intransitive()`, which the POM doesn't carry, so a downstream build got its ~40 d3-* sub-webjars. They are now excluded, also in the POM.
+
+### Build
+
+- **The root project isn't published**: it only aggregates the modules, and its empty `edena-suite_2.13` jar was part of the release bundle.
+- **`custom.conf` isn't in the `ada-web` sources jar** any more (it was already left out of the main jar).
+
 ## 1.2.0 (2026-11-06)
 
 ### Upgrading from 1.1.x

@@ -2,8 +2,11 @@ name := "edena-suite"
 
 organization in ThisBuild := "org.edena"
 scalaVersion in ThisBuild := "2.13.18" // Play 2.9.12 and Play WS 2.2.18 are built with 2.13.18 (Spark 4.0 needs 2.13.16+)
-version in ThisBuild := "1.2.0"
+version in ThisBuild := "1.3.0-SNAPSHOT"
 isSnapshot in ThisBuild := true
+
+// the root project only aggregates the modules: nothing to publish (its empty jar went into the 1.2.0 bundle)
+publish / skip := true
 
 // Java sources (ada-server, scripting, ignite) compile to Java 17 bytecode whatever JDK runs the build, so the
 // published jars keep working on JDK 17 and older bytecode readers (e.g. ASM inside libraries) can parse them
@@ -92,6 +95,40 @@ val commonsIoLibs = Seq(
   "commons-io" % "commons-io" % Dependencies.Versions.commonsIo
 )
 
+// Pins that a downstream build gets too. dependencyOverrides (above and below) aren't published, in the POMs or
+// ivy.xml, so they hold for this build only. A downstream build takes the highest version requested, so a module
+// declares the pinned libraries that its dependencies bring at other versions: a pin above theirs wins as is (Netty,
+// Jackson above play-json's 2.14), a pin below needs the higher requests excluded, as elastic4s' and pac4j's Jackson
+// (elastic/build.sbt, ada-web/build.sbt); exclusions are published. Only declare libraries that are already on the
+// module's classpath. How to check what a downstream build gets: CLAUDE.md (Module Dependencies).
+def jacksonDeps(names: String*): Seq[ModuleID] = {
+  val deps = jacksonLibs.filter(m => names.contains(m.name))
+  require(deps.size == names.size, s"Unknown Jackson modules in ${names.mkString(", ")}")
+  deps
+}
+
+// the Jackson modules play-json brings (at 2.14)
+val jacksonPlayJsonDeps = jacksonDeps(
+  "jackson-core", "jackson-databind", "jackson-annotations", "jackson-datatype-jdk8", "jackson-datatype-jsr310"
+)
+
+// the Netty modules Spark brings (at 4.1.118): the native transports as Spark declares them, and netty-all with Spark's
+// exclusions (as a direct dependency, netty-all brings its optional modules too)
+val nettyAllExclusions = Seq(
+  "netty-codec-haproxy", "netty-codec-memcache", "netty-codec-mqtt", "netty-codec-redis", "netty-codec-smtp",
+  "netty-codec-stomp", "netty-codec-xml", "netty-resolver-dns-classes-macos", "netty-resolver-dns-native-macos",
+  "netty-transport-rxtx", "netty-transport-sctp", "netty-transport-udt", "netty-handler-ssl-ocsp"
+).map(ExclusionRule("io.netty", _))
+
+val nettyDeps = Seq(
+  "netty-buffer", "netty-codec", "netty-codec-dns", "netty-codec-http", "netty-codec-http2", "netty-codec-socks",
+  "netty-common", "netty-handler", "netty-handler-proxy", "netty-resolver", "netty-resolver-dns", "netty-transport",
+  "netty-transport-classes-epoll", "netty-transport-classes-kqueue", "netty-transport-native-unix-common"
+).map(m => "io.netty" % m % Dependencies.Versions.netty) ++
+  Seq("linux-x86_64", "linux-aarch_64").map(c => "io.netty" % "netty-transport-native-epoll" % Dependencies.Versions.netty classifier c) ++
+  Seq("osx-x86_64", "osx-aarch_64").map(c => "io.netty" % "netty-transport-native-kqueue" % Dependencies.Versions.netty classifier c) :+
+  ("io.netty" % "netty-all" % Dependencies.Versions.netty).excludeAll(nettyAllExclusions: _*)
+
 lazy val core = (project in file("core"))
   .settings(
     aggregate in test := false,
@@ -105,6 +142,7 @@ lazy val json = (project in file("json"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= jacksonPlayJsonDeps,
     dependencyOverrides ++= akkaCoreLibs ++ jacksonLibs ++ playJsonLibs
   )
 
@@ -123,6 +161,7 @@ lazy val elastic = (project in file("elastic"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= jacksonDeps("jackson-core", "jackson-databind", "jackson-annotations", "jackson-module-scala"),
     dependencyOverrides ++= akkaCoreLibs ++ jacksonLibs ++ playJsonLibs
   )
 
@@ -168,6 +207,7 @@ lazy val kafka = (project in file("kafka"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= jacksonDeps("jackson-datatype-guava", "jackson-datatype-joda", "jackson-module-parameter-names"),
     dependencyOverrides ++= jacksonLibs ++ playJsonLibs
   )
 
@@ -177,6 +217,9 @@ lazy val mlSpark = (project in file("ml-spark"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= nettyDeps ++ jacksonDeps(
+      "jackson-core", "jackson-databind", "jackson-annotations", "jackson-datatype-jsr310", "jackson-module-scala"
+    ),
     dependencyOverrides ++= jacksonLibs
   )
 
@@ -195,6 +238,7 @@ lazy val ws = (project in file("ws"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= jacksonPlayJsonDeps,
     dependencyOverrides ++= akkaCoreLibs ++ jacksonLibs ++ akkaHttpLibs ++ playWsLibs
   )
 
@@ -205,6 +249,7 @@ lazy val play = (project in file("play"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
+    libraryDependencies ++= jacksonDeps("jackson-dataformat-cbor", "jackson-module-parameter-names", "jackson-module-scala"),
     dependencyOverrides ++= jacksonLibs ++ playJsonLibs ++ playLibs
   )
 
@@ -256,7 +301,7 @@ fork in Test := true
 core / Test / fork := true
 core / Test / javaOptions += "--add-opens=java.base/java.util=ALL-UNNAMED"
 
-  // Global Netty version alignment (security: CVE-2025-58056, -58057, -55163 fixed in 4.1.127+)
+  // Global Netty version alignment (security: the latest 4.1 release, see Dependencies.Versions.netty)
   ThisBuild / dependencyOverrides ++= nettyLibs
 
   // Global Logback version alignment (security: CVE-2023-6378/6481, CVE-2024-12798/12801 fixed in 1.5.13+)

@@ -115,6 +115,8 @@ The project follows a clear dependency hierarchy:
 - `store-json`, `ignite`, `scripting`, `kafka`, and `play` build on `json`, which depends on `core`.
 - `ml-spark`, `ml-dl4j`, `elastic`, and the deprecated `ws` module depend on `core`; `elastic-util` depends on `ws`.
 - Shared dependency versions live in `project/Dependencies.scala`; module-specific dependencies live in each module's `build.sbt`.
+- `dependencyOverrides` and `libraryDependencySchemes` aren't published (POM or ivy.xml): they hold for this build only. For a pin to reach a downstream build, the module that brings the library declares it at the pinned version (the root `build.sbt`'s `jacksonDeps`, `nettyDeps`), and a lower pin also excludes the higher requests (elastic4s' and pac4j's Jackson). Declare only libraries already on the module's classpath.
+- To check what a downstream build gets: publish to a local Maven directory (`set every publishTo := Some(MavenCache("x", file(...)))`, then `publish`), resolve the modules in a separate build that has only that directory, Maven Central and Confluent as resolvers (no local ivy) plus the README's `libraryDependencySchemes`, and compare each module's `export <module>/Runtime/dependencyClasspath` with this build's.
 
 ### Dataset and Field Flow
 - Shared field identifiers/specifications and query criteria live in `core`.

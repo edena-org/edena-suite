@@ -24,7 +24,7 @@ libraryDependencies ++= Seq(
   "com.fasterxml.jackson.module" %% "jackson-module-scala" % Versions.jackson,
 
   "com.typesafe.scala-logging" %% "scala-logging" % "3.9.5",
-  "ch.qos.logback" % "logback-classic" % "1.4.14", // requires JDK11, in order to use JDK8 switch to 1.3.5
+  "ch.qos.logback" % "logback-classic" % Versions.logback,
 
   "org.scalatest" %% "scalatest" % Versions.scalaTest % Test
 )
