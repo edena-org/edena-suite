@@ -42,6 +42,7 @@
   - **Not errors, and not supported**: a field the index doesn't have is answered as a field without values (a sum of 0, no buckets). Fields under a nested path are refused, for now.
 - **Store errors name Elasticsearch's cause**: the message of a failed store call now ends with `caused by: <type>: <reason>` when Elasticsearch reports a cause that isn't among the root causes, e.g. `too_many_buckets_exception`, which came with an empty reason and no root cause. Other messages are unchanged.
 - **Highlights for a full-text query**: `findWithHighlight` takes new last parameters `fullTextQuery`, `fullTextFields` (default: the highlighted field) and `fullTextSettings`, as the omni search does. A returned doc must match the full-text query and the criterion, which then only restricts the docs (a filter, no score); the docs are ordered by the full-text score (unless sorted), and the highlights mark only the full-text query's terms. E.g. for the highlights of a page of omni search hits, pass their ids as the criterion and the same full-text query and settings. Source-compatible; dependants must recompile.
+- **A refresh policy for deletes**: `ElasticSetting.deleteRefresh` (default `None`, as before), like `saveRefresh` and `updateRefresh`. With `WaitFor` (or `Immediate`) a `find` right after a `delete` no longer returns the deleted document. It applies to each delete by id, also to each id of `delete(ids)`, which sends a request per id.
 
 ### Fixes
 

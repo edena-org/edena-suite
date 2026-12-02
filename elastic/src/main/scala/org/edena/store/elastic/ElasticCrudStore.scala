@@ -98,7 +98,7 @@ abstract class ElasticCrudStore[E, ID](
 
   override def delete(id: ID): Future[Unit] = {
     client execute {
-      ElasticDsl.deleteById(index, stringId(id))
+      ElasticDsl.deleteById(index, stringId(id)) refresh asNative(setting.deleteRefresh)
     } map { response =>
       checkError(response, "delete")
       ()

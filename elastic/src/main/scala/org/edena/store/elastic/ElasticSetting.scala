@@ -6,6 +6,9 @@ case class ElasticSetting(
   saveBulkRefresh: RefreshPolicy.Value = RefreshPolicy.None,
   updateRefresh: RefreshPolicy.Value = RefreshPolicy.None,
   updateBulkRefresh: RefreshPolicy.Value = RefreshPolicy.None,
+  // a delete by id (also each id of `delete(ids)`, a request per id): WaitFor or Immediate make a `find` right after
+  // it miss the document (WaitFor waits for the next refresh, Immediate forces one per request)
+  deleteRefresh: RefreshPolicy.Value = RefreshPolicy.None,
 
   // scrolling/streaming
   scrollBatchSize: Int = 1000,

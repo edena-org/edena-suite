@@ -2,6 +2,7 @@ package org.edena.store.elastic.json.format
 
 import com.sksamuel.elastic4s.ElasticClient
 import com.sksamuel.elastic4s.ElasticDsl.keywordField
+import org.edena.core.store.Criterion._
 import org.edena.store.elastic.{ElasticBaseTest, ElasticIndexAdmin, ElasticSetting, RefreshPolicy}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
@@ -12,16 +13,17 @@ import scala.concurrent.duration._
 import scala.concurrent.{Await, Future}
 
 /**
- * The keyed format stores' lifecycle: a deleted index forgets its key's store, and a key whose index name isn't exact
- * gets no store.
+ * A format store's delete refresh (`ElasticSetting.deleteRefresh`), and the keyed stores' lifecycle: a deleted index
+ * forgets its key's store, and a key whose index name isn't exact gets no store.
  */
 class ElasticFormatStoreLifecycleTest extends AnyFlatSpec with BeforeAndAfterAll with ElasticBaseTest {
 
   private val client = instance[ElasticClient[Future]]
   private val admin = ElasticIndexAdmin(client)
 
+  private val deleteIndexName = "test_format_delete_refresh"
   private def keyedIndexName(key: String) = s"test_format_keyed_$key"
-  private val indexNames = Seq(keyedIndexName("a"))
+  private val indexNames = Seq(deleteIndexName, keyedIndexName("a"))
 
   private val fields = Seq(keywordField("name"))
 
@@ -35,6 +37,30 @@ class ElasticFormatStoreLifecycleTest extends AnyFlatSpec with BeforeAndAfterAll
   override def afterAll(): Unit = {
     await(admin.delete(indexNames))
     super.afterAll()
+  }
+
+  "A format store with deleteRefresh" should "not find an item right after deleting it" in {
+    val store = ElasticFormatStores.crud[ScrollItem, UUID](
+      client,
+      deleteIndexName,
+      fields,
+      ElasticSetting(
+        saveBulkRefresh = RefreshPolicy.WaitFor,
+        deleteRefresh = RefreshPolicy.WaitFor,
+        shards = 1,
+        replicas = 0
+      )
+    )
+    await(store.ensureIndex(false))
+
+    val ids = await(store.save(Seq(ScrollItem(name = "kept"), ScrollItem(name = "deleted")))).toSeq
+    await(store.count()) shouldBe 2
+
+    await(store.delete(ids(1)))
+
+    // no refresh of our own: the delete waited for it
+    await(store.find()).map(_.name).toSeq shouldBe Seq("kept")
+    await(store.count("name" #== "deleted")) shouldBe 0
   }
 
   "Keyed format stores" should "forget a key's store once its index is deleted, so the next use creates it again" in {
