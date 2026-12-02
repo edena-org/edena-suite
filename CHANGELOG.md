@@ -2,8 +2,20 @@
 
 ## 1.3.0 (unreleased)
 
+### Upgrading from 1.2.0
+
+- elastic4s 9 (see *Dependencies*) is source-incompatible in a few places that dependants use directly:
+  - `ElasticClient` takes its effect type: `ElasticClient[Future]` (`scala.concurrent.Future`), also in Guice bindings and `@Inject` parameters.
+  - `DenseVectorField(name, dims)` and its overloads with `index` and `similarity` are gone (the second parameter is now the element type). They also set the field's `index` and `similarity`, `false` and `L2Norm` unless given, so the same mapping is `DenseVectorField(name).dims(dims).index(false).similarity(L2Norm)`; a field left without them gets Elasticsearch's defaults (indexed, `cosine`), which an existing index's mapping can't change to.
+  - The DSL's `update(id) in index`, `get(id) from index` and `delete(id) from index` → `updateById(index, id)`, `get(index, id)` and `deleteById(index, id)`.
+  - The aggregation results' `terms(name)`, `dateHistogram(name)`, `dateRange(name)`, `geoHashGrid(name)` and `tophits(name)` are gone: `result[T](name)`, e.g. `response.result.aggs.result[Terms]("name")` (`Terms`, `DateHistogram`, `DateRange`, `GeoHashGrid` in `com.sksamuel.elastic4s.requests.searches.aggs.responses.bucket`, `TopHits` in `...responses.metrics`). The other accessors (`avg`, `sum`, `filter`, `range`, `nested`, ...) are unchanged.
+  - `HttpClient.send` returns a `Future` (no callback), and `ElasticClient.close()` a `Future[Unit]`: wait for it where the close must be done, e.g. in a shutdown hook.
+  - `AkkaElasticClientProvider`, unused, is removed (it closed the client at the actor system's termination): use `ElasticClientProvider`, which closes it at the JVM's shutdown, or a subclass overriding its `shutdownHook`.
+  - `GuiceContainer.instance[T]` takes a `TypeTag` instead of a `Manifest` (a Manifest can't carry `ElasticClient[Future]`'s type constructor argument). Unchanged for a call with a concrete type.
+
 ### Dependencies
 
+- **elastic4s 8.19.1 → 9.1.1, without its Akka modules**: the 9.x client works with Elasticsearch 8.19 and 9.x servers (tested with 8.19.5). 9.1 is the latest elastic4s on Jackson 2 (9.3+ moved to Jackson 3); the Akka modules of 9.3+ need Akka 2.7+, which is under the BSL licence. `edena-store-elastic` no longer depends on `elastic4s-client-akka` and `elastic4s-http-streams` (renamed `elastic4s-reactivestreams-akka` in 9.x), which also takes akka-http 10.2 off its classpath: the stores' scroll streams (`findAsStream`, the kNN and hybrid streams) are now Edena's own Akka Streams `Source`, which clears its scroll when the stream completes, fails or is cancelled (also while a page is on its way, without making the stream wait), and fails on a page that timed out (some shards didn't answer: incomplete hits), as elastic4s' scroll publisher did. The clients are the Java REST client's, as in 1.2.0.
 - **The published modules bring the pinned versions**: the build pins Jackson, Netty and Logback with `dependencyOverrides`, which aren't published (neither in the POMs nor in ivy.xml). A downstream build therefore got other versions than Edena is tested with:
   - Jackson 2.14.3 (play-json's), or 2.21 where elastic4s or pac4j were on the classpath, which Spark 4.0 and Play 2.9 aren't built for. jackson-core 2.14.3 and 2.21.1 are affected by CVE-2026-68494 and CVE-2026-89425 (fixed in 2.18.11).
   - Netty 4.1.118 (Spark's), affected by CVE-2025-55163, -58056 and -58057 (fixed in 4.1.127).

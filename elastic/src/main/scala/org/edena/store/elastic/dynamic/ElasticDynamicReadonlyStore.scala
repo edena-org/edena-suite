@@ -36,7 +36,7 @@ final class ElasticDynamicReadonlyStore private[dynamic] (
   indexName: String,
   identityName: String,
   setting: ElasticSetting,
-  val client: ElasticClient,
+  val client: ElasticClient[Future],
   mappingNestedPaths: Set[String],
   multiValuedPaths: Set[String]
 ) extends ElasticReadonlyStore[Map[String, Any], String](indexName, identityName, setting)
@@ -110,7 +110,7 @@ final class ElasticDynamicReadonlyStore private[dynamic] (
  * `getMapping` round-trip), then the store is constructed. Callers that already hold a parsed
  * mapping can skip the round-trip via `fromNestedPaths`.
  */
-class ElasticDynamicReadonlyStoreFactory @Inject() (client: ElasticClient)
+class ElasticDynamicReadonlyStoreFactory @Inject() (client: ElasticClient[Future])
     extends ElasticHandlers {
 
   /**

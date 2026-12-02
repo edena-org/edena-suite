@@ -30,7 +30,7 @@ Edena Suite is a comprehensive data discovery and analytics platform built with 
 - **Play Framework**: 2.9.12
 - **Apache Spark**: 4.0.4 (runs on JDK 17 and 21; needs Spark's `--add-opens` JVM options, see CHANGELOG)
 - **MongoDB**: ReactiveMongo 1.1.0-RC12
-- **Elasticsearch**: Elastic4S 8.19.1 (ES 8.x compatible, Akka 2.6.x, Play JSON 2.10.x, Jackson overridden to 2.18.x)
+- **Elasticsearch**: Elastic4S 9.1.1 with the Java REST client only, no elastic4s Akka module (works with ES 8.19 and 9.x servers; 9.1 is the last elastic4s on Jackson 2, and its 9.3+ Akka modules need the BSL-licensed Akka 2.7+). `ElasticClient[Future]`; Jackson overridden to 2.18.x
 - **Apache Ignite**: 2.17.0
 - **GraalVM**: For polyglot scripting (JavaScript, Python)
 - **Akka**: 2.6.21
@@ -160,6 +160,8 @@ The project follows a clear dependency hierarchy:
 ### Data Storage
 - **MongoDB**: Primary document storage with ReactiveMongo
 - **Elasticsearch**: Full-text search and document indexing
+  - Scroll streams (`findAsStream`, the kNN and hybrid streams) are `ElasticReadonlyStore.scrollSource`: an Akka Streams `unfoldResourceAsync` over the search and its scroll pages, which clears the scroll when the stream completes, fails or is cancelled, and fails on a timed-out page (elastic4s' scroll publisher is in its Akka module, which isn't used). The stage's close runs at once, even with a page on its way: the scroll state is synchronized, a page arriving after the close has its scroll cleared, and the clearing runs in the background (the stream doesn't wait for it).
+  - Guice keys: the client is bound as `ElasticClient[Future]`; `GuiceContainer.instance` takes a `TypeTag`, since a `Manifest` can't carry a type constructor argument (scalac crashes).
 - **Apache Ignite**: Distributed caching and fast data access. Known issue: cached JSON data sets (`cacheDataSet = true`) can't store rows since the Ignite 2.14 upgrade, as the cache's index type validation rejects `_id` (a JSON object, declared `Option`) and numbers (`BigDecimal`, declared `Long`); see `JsonBinaryCacheWrappingCrudStore`. Ignite needs its `--add-opens` JVM flags on JDK 17, so it can't start in the (non-forked) ada-server tests
 - **Apache Kafka**: Event streaming with Akka Streams consumers, Schema Registry serialization, and DLQ support
 - Unified JSON storage interface for backend flexibility

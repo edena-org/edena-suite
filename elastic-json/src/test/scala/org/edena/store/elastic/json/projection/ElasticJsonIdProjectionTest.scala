@@ -26,7 +26,7 @@ class ElasticJsonIdProjectionTest extends AsyncFlatSpec with BeforeAndAfterAll w
   private implicit val materializer: Materializer = instance[Materializer]
   private implicit val ec: scala.concurrent.ExecutionContext = materializer.executionContext
   private implicit lazy val actorSystem: ActorSystem = instance[ActorSystem]
-  private val client = instance[ElasticClient]
+  private val client = instance[ElasticClient[Future]]
   private val currentIndex = "test_json_id_projection_current"
   private val legacyIndex = "test_json_id_projection_legacy"
   private val fields = Seq(

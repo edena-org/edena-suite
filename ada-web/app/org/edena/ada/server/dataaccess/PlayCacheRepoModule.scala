@@ -1,5 +1,7 @@
 package org.edena.ada.server.dataaccess
 
+import scala.concurrent.Future
+
 import com.google.inject.name.Names
 import com.sksamuel.elastic4s.ElasticClient
 import net.codingwell.scalaguice.ScalaModule
@@ -31,7 +33,7 @@ class PlayCacheRepoModule extends BaseRepoModule {
     bind[LifecycleBean].to(classOf[PlayIgniteLifecycleBean]).asEagerSingleton()
 
     // Play-based elastic client provider
-    bind[ElasticClient].toProvider(new PlayElasticClientProvider).asEagerSingleton
+    bind[ElasticClient[Future]].toProvider(new PlayElasticClientProvider).asEagerSingleton
 
     // Play-based cached mongo JSON CRUD Store Factory
     bind[MongoJsonCrudStoreFactory]

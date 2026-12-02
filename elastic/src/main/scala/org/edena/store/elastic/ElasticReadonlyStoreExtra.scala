@@ -4,12 +4,10 @@ import akka.NotUsed
 import akka.actor.ActorSystem
 import akka.stream.Materializer
 import akka.stream.scaladsl.Source
-import com.fasterxml.jackson.module.scala.JavaTypeable
 import com.sksamuel.elastic4s.handlers.ElasticErrorParser
 import com.sksamuel.elastic4s.handlers.reindex.ReindexResponse
 import com.sksamuel.elastic4s.requests.reindex.ReindexRequest
-import com.sksamuel.elastic4s.streams.ReactiveElastic._
-import com.sksamuel.elastic4s.{CommonRequestOptions, ElasticDsl, Executor, Functor, Handler, HttpClient, HttpResponse, Index, Indexes, ResponseHandler}
+import com.sksamuel.elastic4s.{CommonRequestOptions, ElasticDsl, Handler, HttpResponse, Index, Indexes, ResponseHandler}
 import com.sksamuel.elastic4s.requests.searches.{HighlightField, SearchHit, SearchRequest}
 import com.sksamuel.elastic4s.requests.searches.knn.Knn
 import com.sksamuel.elastic4s.requests.common.FetchSourceContext
@@ -25,7 +23,6 @@ import com.sksamuel.elastic4s.requests.searches.queries.matches.{
   MatchPhraseQuery
 }
 import com.sksamuel.elastic4s.requests.common.Operator
-import com.sksamuel.elastic4s.requests.analyzers.{Analyzer => ES4sAnalyzer}
 import org.edena.core.store.ValueMapAux.ValueMap
 import org.edena.core.store.{
   And,
@@ -423,13 +420,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     val request: ReindexRequest =
       ElasticDsl.reindex(Index(indexName), Index(newIndexName)) refresh asNative(RefreshPolicy.Immediate)
 
-    client.execute(request)(
-      implicitly[Executor[Future]],
-      implicitly[Functor[Future]],
-      ReindexReportingFailuresHandler,
-      implicitly[JavaTypeable[ReindexResponse]],
-      implicitly[CommonRequestOptions]
-    ).map { response =>
+    client.execute(request)(ReindexReportingFailuresHandler, implicitly[CommonRequestOptions]).map { response =>
       val result = getResultOrError(response, "reindex")
       val failures = result.failures.getOrElse(Nil)
 
@@ -723,9 +714,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     )
     val scrollDef = searchDef scroll scrollKeepAlive
 
-    val publisher = client publisher scrollDef
-
-    val source = Source.fromPublisher(publisher).map { hit =>
+    val source = scrollSource(scrollDef).map { hit =>
       serializeKnnHit(
         projectionSeq,
         fetchSource = fetchSource,
@@ -977,13 +966,11 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     val withMinScore = minScore.map(searchDef.minScore(_)).getOrElse(searchDef)
     val scrollDef = withMinScore scroll scrollKeepAlive
 
-    val publisher = client publisher scrollDef
-
-    val source = Source.fromPublisher(publisher).map { hit =>
+    val source = scrollSource(scrollDef).map { hit =>
       serializeKnnHit(projectionSeq, fetchSource = fetchSource, hit, vectorExcludes)
     }
 
-    Future(source)
+    Future.successful(source)
   }
 
   /**
@@ -1141,7 +1128,7 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
             (
               q,
               v: String
-            ) => q.analyzer(new ES4sAnalyzer(v)),
+            ) => q.analyzer(v),
             settings.analyzer
           )
           .setIfDefined(

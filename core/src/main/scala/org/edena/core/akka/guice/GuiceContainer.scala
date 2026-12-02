@@ -7,9 +7,9 @@ import net.codingwell.scalaguice.InjectorExtensions._
 
 import java.lang.annotation.Annotation
 import scala.concurrent.duration._
-import scala.concurrent.duration._
 import scala.concurrent.{Await, Future}
 import scala.reflect.ClassTag
+import scala.reflect.runtime.universe.TypeTag
 
 trait GuiceContainer {
 
@@ -19,9 +19,10 @@ trait GuiceContainer {
 
   protected lazy val config = instance[Config]
 
-  protected def instance[T: Manifest] = injector.instance[T]
+  // a TypeTag (not a Manifest), which carries also a higher-kinded type argument, as ElasticClient[Future]'s
+  protected def instance[T: TypeTag] = injector.instance[T]
 
-  protected def instance[T: Manifest, A <: Annotation : ClassTag] = injector.instance[T, A]
+  protected def instance[T: TypeTag, A <: Annotation : ClassTag] = injector.instance[T, A]
 
   protected def result[T](future: Future[T]) =
     Await.result(future, 100.minutes)

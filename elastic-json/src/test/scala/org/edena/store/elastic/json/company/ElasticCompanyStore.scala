@@ -1,5 +1,7 @@
 package org.edena.store.elastic.json.company
 
+import scala.concurrent.Future
+
 import com.sksamuel.elastic4s.ElasticClient
 
 import java.util.UUID
@@ -10,7 +12,7 @@ import org.edena.store.elastic.ElasticFieldMappingExtra._
 import Company.companyFormat
 
 private[company] class ElasticCompanyStore @Inject()(
-  val client: ElasticClient
+  val client: ElasticClient[Future]
 ) extends ElasticFormatCrudStore[Company, UUID](
   indexName = "test_companies",
   ElasticSetting()

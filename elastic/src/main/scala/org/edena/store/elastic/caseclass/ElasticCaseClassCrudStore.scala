@@ -22,7 +22,7 @@ abstract class ElasticCaseClassCrudStore[E, ID](
     ElasticDsl.indexInto(index) source entity id(idToString(id))
 
   override def createUpdateDef(entity: E, id: ID) =
-    ElasticDsl.update(idToString(id)) in index source entity
+    ElasticDsl.updateById(index, idToString(id)) source entity
 
   override protected def fieldDefs = fieldDefsAux(Set())
 

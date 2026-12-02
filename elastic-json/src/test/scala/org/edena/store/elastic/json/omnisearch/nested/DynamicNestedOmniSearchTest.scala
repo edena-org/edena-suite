@@ -30,7 +30,7 @@ class DynamicNestedOmniSearchTest extends AsyncFlatSpec
   override protected val modules = super.modules ++ Seq(new NestedArticleStoreModule(NestedArticleStoreModule.DynamicIndexName))
 
   private lazy val typedStore = instance[NestedArticleStoreTypes.NestedArticleStore]
-  private lazy val factory = new ElasticDynamicReadonlyStoreFactory(instance[ElasticClient])
+  private lazy val factory = new ElasticDynamicReadonlyStoreFactory(instance[ElasticClient[Future]])
   private lazy val dynamicStoreFuture: Future[ElasticDynamicExtraStore] =
     factory(NestedArticleStoreModule.DynamicIndexName)
 

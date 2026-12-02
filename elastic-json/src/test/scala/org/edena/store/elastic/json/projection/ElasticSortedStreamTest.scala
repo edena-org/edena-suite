@@ -1,9 +1,11 @@
 package org.edena.store.elastic.json.projection
 
+import scala.concurrent.Future
+
 import akka.actor.ActorSystem
-import akka.stream.Materializer
-import akka.stream.scaladsl.Sink
-import com.sksamuel.elastic4s.{ElasticClient, ElasticDsl}
+import akka.stream.{KillSwitches, Materializer}
+import akka.stream.scaladsl.{Keep, Sink}
+import com.sksamuel.elastic4s.{ElasticClient, ElasticDsl, ElasticRequest}
 import org.edena.core.field.{FieldTypeId, FieldTypeSpec}
 import org.edena.core.store._
 import org.edena.store.elastic.ElasticBaseTest
@@ -25,7 +27,7 @@ class ElasticSortedStreamTest extends AsyncFlatSpec with BeforeAndAfterAll with 
   private implicit val materializer: Materializer = instance[Materializer]
   private implicit val ec: scala.concurrent.ExecutionContext = materializer.executionContext
   private implicit lazy val actorSystem: ActorSystem = instance[ActorSystem]
-  private val client = instance[ElasticClient]
+  private val client = instance[ElasticClient[Future]]
   private val index = "test_json_sorted_stream"
   private val fields = Seq(
     "PATIENT_ID" -> FieldTypeSpec(FieldTypeId.String),
@@ -107,6 +109,48 @@ class ElasticSortedStreamTest extends AsyncFlatSpec with BeforeAndAfterAll with 
       val agesByPatientId = rows.groupBy(row => (row \ "PATIENT_ID").asOpt[String]).view.mapValues(_.map(row => (row \ "AGE").as[Int])).toMap
       all(agesByPatientId.values.map(ages => ages == ages.sorted)) shouldBe true
       agesByPatientId.size shouldBe 271
+    }
+  }
+
+  // the index's open scrolls (other suites' don't count)
+  private def openScrolls(): Future[Int] =
+    client.client.send(ElasticRequest("GET", s"/$index/_stats/search")).map { response =>
+      (Json.parse(response.entity.get.content) \ "_all" \ "total" \ "search" \ "scroll_current").as[Int]
+    }
+
+  // the clearing runs in the background: a few tries
+  private def openScrollsSettled(tries: Int = 50): Future[Int] =
+    openScrolls().flatMap { count =>
+      if (count == 0 || tries <= 1) Future.successful(count)
+      else akka.pattern.after(100.millis)(openScrollsSettled(tries - 1))
+    }
+
+  it should "leave no scroll open when read to its end or cancelled, also with a page on its way" in {
+    def stream() = store.findAsStream(projection = Seq("AGE"), batchSize = Some(100))
+
+    def readAll() = stream().flatMap(_.runWith(Sink.seq)).map(_.size)
+    def take(rows: Int) = stream().flatMap(_.take(rows.toLong).runWith(Sink.seq)).map(_.size)
+
+    // cancelled right away (the search on its way), or after a moment (a page on its way)
+    def cancelled(afterMillis: Int) =
+      stream().flatMap { source =>
+        val (killSwitch, done) = source.viaMat(KillSwitches.single)(Keep.right).toMat(Sink.ignore)(Keep.both).run()
+        if (afterMillis == 0) killSwitch.shutdown()
+        else akka.pattern.after(afterMillis.millis)(Future(killSwitch.shutdown()))
+        done
+      }
+
+    for {
+      all <- readAll()
+      firstPage <- take(1)
+      thirdPage <- take(250)
+      _ <- Future.sequence((0 until 10).map(i => cancelled(afterMillis = i * 3)))
+      open <- openScrollsSettled()
+    } yield {
+      all shouldBe 2500
+      firstPage shouldBe 1
+      thirdPage shouldBe 250
+      open shouldBe 0
     }
   }
 }

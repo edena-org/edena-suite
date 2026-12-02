@@ -1,5 +1,7 @@
 package org.edena.store.elastic.knn
 
+import scala.concurrent.Future
+
 import com.sksamuel.elastic4s.ElasticClient
 import com.sksamuel.elastic4s.fields._
 import java.util.UUID
@@ -18,7 +20,7 @@ import org.edena.store.elastic.ElasticFieldMappingExtra._
  * - rating: double for numeric filtering
  */
 protected[knn] class ElasticArticleStore @Inject()(
-  val client: ElasticClient,
+  val client: ElasticClient[Future],
   @Named(ArticleStoreModule.IndexNameKey) indexName: String
 ) extends ElasticCaseClassCrudStore[Article, UUID](
   indexName,
@@ -46,7 +48,7 @@ protected[knn] class ElasticArticleStore @Inject()(
 
     // Dense vector field for kNN search with cosine similarity
     // Note: For dot_product, vectors MUST be normalized (magnitude = 1)
-    DenseVectorField("embedding", Article.EmbeddingDim)
+    DenseVectorField("embedding").dims(Article.EmbeddingDim)
       .index(true)
       .similarity(VectorSimilarity.Cosine)
   )

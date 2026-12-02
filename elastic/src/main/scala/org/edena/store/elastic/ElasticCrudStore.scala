@@ -70,7 +70,7 @@ abstract class ElasticCrudStore[E, ID](
     idFieldValues: Traversable[(ID, String)]
   ): Future[Unit] = {
     val updateDefs = idFieldValues.map { case (id, fieldValues) =>
-      ElasticDsl.update(stringId(id)) in index script setFieldsScript.paramRaw("fieldValues", fieldValues) retryOnConflict 3
+      ElasticDsl.updateById(index, stringId(id)) script setFieldsScript.paramRaw("fieldValues", fieldValues) retryOnConflict 3
     }
 
     if (updateDefs.nonEmpty)
@@ -98,7 +98,7 @@ abstract class ElasticCrudStore[E, ID](
 
   override def delete(id: ID): Future[Unit] = {
     client execute {
-      ElasticDsl.delete(stringId(id)) from index
+      ElasticDsl.deleteById(index, stringId(id))
     } map { response =>
       checkError(response, "delete")
       ()

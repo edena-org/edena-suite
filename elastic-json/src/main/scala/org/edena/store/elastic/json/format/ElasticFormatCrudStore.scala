@@ -23,7 +23,7 @@ abstract class ElasticFormatCrudStore[E, ID](
     ElasticDsl.indexInto(index) source entity id idToString(id)
 
   override def createUpdateDef(entity: E, id: ID) =
-    ElasticDsl.update(idToString(id)) in index source entity
+    ElasticDsl.updateById(index, idToString(id)) source entity
 
   // TODO
   protected def idToString(id: ID) = id.toString

@@ -1,5 +1,7 @@
 package org.edena.store.elastic.knn
 
+import scala.concurrent.Future
+
 import akka.actor.ActorSystem
 import akka.stream.scaladsl.Sink
 import com.sksamuel.elastic4s.ElasticClient
@@ -23,7 +25,7 @@ class ElasticStoredTextProjectionTest extends AsyncFlatSpec with BeforeAndAfterA
 
   private implicit lazy val actorSystem: ActorSystem = instance[ActorSystem]
 
-  private class TextArticleStore(client: ElasticClient, indexName: String)
+  private class TextArticleStore(client: ElasticClient[Future], indexName: String)
       extends ElasticArticleStore(client, indexName) {
 
     override protected def fieldDefs =
@@ -34,7 +36,7 @@ class ElasticStoredTextProjectionTest extends AsyncFlatSpec with BeforeAndAfterA
       }
   }
 
-  private lazy val store = new TextArticleStore(instance[ElasticClient], indexName)
+  private lazy val store = new TextArticleStore(instance[ElasticClient[Future]], indexName)
 
   private val vector = Article.randomNormalizedVector(seed = 1)
   private val longTitle = "A title " + ("with many words " * 1000)

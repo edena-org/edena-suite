@@ -46,13 +46,13 @@ MongoDB integration with ReactiveMongo
 
 ### - elastic
 Elasticsearch integration
-- **Elastic4S**: 8.11.0 (ES 8.x compatible)
-- **Apache Commons Lang3**: 3.5
+- **Elastic4S**: 9.1.1 with the Java REST client (Elasticsearch 8.19 and 9.x servers)
+- **Apache Commons Lang3**: 3.20.0
 - Depends on: core
 
 ### - elastic-json
 Elasticsearch JSON storage implementation
-- **Elastic4S**: 8.11.0
+- **Elastic4S**: 9.1.1
 - **Jackson**: 2.18.11
 - Depends on: store-json, elastic
 

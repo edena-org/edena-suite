@@ -1,5 +1,7 @@
 package org.edena.store.elastic.docinfo
 
+import scala.concurrent.Future
+
 import com.sksamuel.elastic4s.ElasticClient
 import java.util.UUID
 import javax.inject.Inject
@@ -8,7 +10,7 @@ import org.edena.store.elastic.{ElasticCrudExtraStore, ElasticCrudStoreExtraImpl
 import org.edena.store.elastic.ElasticFieldMappingExtra._
 
 protected[docinfo] class ElasticDocStore @Inject()(
-  val client: ElasticClient
+  val client: ElasticClient[Future]
 ) extends ElasticCaseClassCrudStore[DocInfo, UUID](
   "test_docs", ElasticSetting(
     highlighterType = Some("plain"), // unified, plain, and fvh

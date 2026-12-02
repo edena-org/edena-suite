@@ -133,10 +133,10 @@ object ElasticFieldMappingExtra {
   }
 
   /**
-   * Implicit class to add `similarity`, `dims`, and `index` methods to DenseVectorField.
+   * Adds a `similarity` taking a [[VectorSimilarity]] to DenseVectorField (whose own `dims` and `index` set the rest).
    * Usage:
-   *   - `DenseVectorField("embedding", 768) similarity VectorSimilarity.Cosine`
-   *   - `DenseVectorField("embedding", 768) index true`
+   *   - `DenseVectorField("embedding").dims(768) similarity VectorSimilarity.Cosine`
+   *   - `DenseVectorField("embedding").dims(768).index(true)`
    *
    * Note: The similarity metric is set at index mapping time, not query time.
    */
@@ -151,14 +151,6 @@ object ElasticFieldMappingExtra {
         case VectorSimilarity.MaxInnerProduct => MaxInnerProduct
       }
       field.copy(similarity = Some(es4sSimilarity))
-    }
-
-    def dims(value: Int): DenseVectorField = {
-      field.copy(dims = Some(value))
-    }
-
-    def index(value: Boolean): DenseVectorField = {
-      field.copy(index = Some(value))
     }
   }
 }

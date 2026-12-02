@@ -25,7 +25,7 @@ class ElasticSourceProjectionTest extends AsyncFlatSpec with BeforeAndAfterAll w
   import ElasticSourceProjectionTest._
 
   private implicit val ec: ExecutionContext = scala.concurrent.ExecutionContext.global
-  private val client = instance[ElasticClient]
+  private val client = instance[ElasticClient[Future]]
   private val index = "test_source_projection"
 
   private val docs = Seq(
@@ -90,7 +90,7 @@ object ElasticSourceProjectionTest {
     override protected def set(entity: TaggedDoc, id: Option[UUID]) = entity.copy(id = id)
   }
 
-  final class TaggedDocStore(val client: ElasticClient, indexName: String) extends ElasticFormatCrudStore[TaggedDoc, UUID](
+  final class TaggedDocStore(val client: ElasticClient[Future], indexName: String) extends ElasticFormatCrudStore[TaggedDoc, UUID](
     indexName, ElasticSetting(shards = 1, replicas = 0)
   ) with ElasticCrudStoreExtraImpl[TaggedDoc, UUID] {
 

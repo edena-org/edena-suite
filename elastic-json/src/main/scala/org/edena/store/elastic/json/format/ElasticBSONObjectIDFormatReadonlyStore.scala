@@ -1,5 +1,7 @@
 package org.edena.store.elastic.json.format
 
+import scala.concurrent.Future
+
 import org.edena.store.elastic.{ElasticReadonlyStore, ElasticSetting}
 import play.api.libs.json.Format
 import com.sksamuel.elastic4s.ElasticClient
@@ -10,7 +12,7 @@ import reactivemongo.api.bson.BSONObjectID
 final class ElasticBSONObjectIDFormatReadonlyStore[E, ID](
   indexName: String,
   identityName : String,
-  val client: ElasticClient,
+  val client: ElasticClient[Future],
   setting: ElasticSetting)(
   implicit val coreFormat: Format[E]
 ) extends ElasticFormatReadonlyStore[E, ID](

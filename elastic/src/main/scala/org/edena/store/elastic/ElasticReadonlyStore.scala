@@ -1,6 +1,5 @@
 package org.edena.store.elastic
 
-import com.sksamuel.elastic4s.streams.ReactiveElastic._
 import com.sksamuel.elastic4s.http._
 import org.edena.core.store._
 
@@ -9,7 +8,7 @@ import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
 import scala.concurrent.Await.result
 import java.util.Date
-import akka.NotUsed
+import akka.{Done, NotUsed}
 import akka.actor.ActorSystem
 import akka.stream.Materializer
 import akka.stream.scaladsl.Source
@@ -17,7 +16,7 @@ import com.sksamuel.elastic4s.api.TypesApi
 import com.sksamuel.elastic4s.fields.{ElasticField, NestedField, ObjectField}
 import com.sksamuel.elastic4s.requests.searches.SearchRequest
 import com.sksamuel.elastic4s.requests.searches.sort.{FieldSort, SortOrder}
-import com.sksamuel.elastic4s.{ElasticClient, Index, IndexAndType, Indexes, Response}
+import com.sksamuel.elastic4s.{ElasticClient, Index, Indexes, Response}
 import org.elasticsearch.client.ResponseException
 import com.sksamuel.elastic4s.requests.searches.{SearchHit, SearchResponse}
 import com.sksamuel.elastic4s.requests.searches.queries.{
@@ -28,7 +27,7 @@ import com.sksamuel.elastic4s.requests.searches.queries.{
   RangeQuery,
   RegexQuery
 }
-import com.sksamuel.elastic4s.{ElasticDsl, HttpClient}
+import com.sksamuel.elastic4s.ElasticDsl
 import com.sksamuel.elastic4s.requests.common.{
   FetchSourceContext,
   RefreshPolicy => ElasticRefreshPolicy
@@ -39,7 +38,6 @@ import com.sksamuel.elastic4s.requests.bulk.{BulkResponse, BulkResponseItem}
 import com.sksamuel.elastic4s.requests.cluster.ClusterHealthRequest
 import com.sksamuel.elastic4s.requests.common.HealthStatus
 import org.edena.core.store.ValueMapAux.ValueMap
-import org.reactivestreams.Publisher
 import org.edena.core.DefaultTypes.Seq
 
 /**
@@ -69,7 +67,7 @@ abstract class ElasticReadonlyStore[E, ID](
   protected val unboundLimit = Integer.MAX_VALUE
   protected val scrollKeepAlive = "3m"
 
-  protected val client: ElasticClient
+  protected val client: ElasticClient[Future]
 
   protected def stringId(id: ID) = id.toString
 
@@ -206,7 +204,7 @@ abstract class ElasticReadonlyStore[E, ID](
     sourceFilter: Option[SourceFilter]
   ): Future[Option[E]] =
     client.execute {
-      val req = ElasticDsl.get(stringId(id)) from index
+      val req = ElasticDsl.get(index, stringId(id))
       sourceFilter.fold(req) { sf =>
         req.fetchSourceContext(
           FetchSourceContext(
@@ -422,7 +420,7 @@ abstract class ElasticReadonlyStore[E, ID](
     materializer: Materializer
   ): Source[SearchHit, NotUsed] = {
     // Scroll page size: an explicit batchSize wins, else the (legacy) limit, else the configured
-    // `elastic.scroll.batch.size`. Note the scroll publisher is not capped by it — it is a page size only.
+    // `elastic.scroll.batch.size`. Note the scroll stream is not capped by it — it is a page size only.
     val scrollLimit = org.edena.core.store.ScrollBatchLevels.pageSize(batchSize, limit, setting.scrollBatchSize)
 
     val searchDefinition = createSearchDefinition(
@@ -435,10 +433,100 @@ abstract class ElasticReadonlyStore[E, ID](
     )
     val extraScrollDef = (searchDefinition scroll scrollKeepAlive)
 
-    val publisher: Publisher[SearchHit] =
-      client publisher (extraScrollDef) // TODO: the second param is maxItems, should we pass scrollLimit there?
+    scrollSource(extraScrollDef)
+  }
 
-    Source.fromPublisher(publisher)
+  /**
+   * The hits of a scroll search, page by page: the search, then its scroll until a page is empty (as elastic4s' scroll
+   * publisher did, up to 8.x). Fails on an error, and on a page that timed out (shards that didn't answer in time: its
+   * hits may be incomplete).
+   *
+   * The scroll is cleared when the stream ends, fails or is cancelled, also if that happens while a page is on its way
+   * (its scroll is cleared once it arrives). The stream doesn't wait for the clearing; a failed one is logged, and the
+   * scroll expires after its keep-alive anyway.
+   */
+  protected def scrollSource(scrollSearch: SearchRequest): Source[SearchHit, NotUsed] = {
+    require(scrollSearch.keepAlive.isDefined, "A scroll search expected.")
+    val keepAlive = scrollSearch.keepAlive.get
+
+    def clearScroll(id: String): Unit =
+      client.execute(ElasticDsl.clearScroll(id)).failed.foreach { e =>
+        logger.warn(s"Clearing a scroll of '$indexName' failed: ${e.getMessage}")
+      }
+
+    // The scroll's state. The stream closes it (at its end, failure or cancellation) at once, even while a page is on
+    // its way: hence synchronized, and a page arriving after the close has its scroll cleared
+    final class Scroll {
+      private var id: Option[String] = None
+      private var started = false
+      private var closed = false
+      private var closedId: Option[String] = None
+
+      // the search, then the scroll's next page; none after the last page or the close
+      def nextRequest(): Option[Future[Response[SearchResponse]]] = synchronized {
+        if (closed || (started && id.isEmpty)) None
+        else {
+          val request =
+            if (!started) client.execute(scrollSearch)
+            else client.execute(ElasticDsl.searchScroll(id.get, keepAlive))
+          started = true
+          Some(request)
+        }
+      }
+
+      def received(scrollId: Option[String]): Unit = {
+        // the scroll of a page arriving after the close (unless the close cleared it already)
+        val orphan = synchronized {
+          if (closed) scrollId.filterNot(closedId.contains)
+          else {
+            id = scrollId.orElse(id)
+            None
+          }
+        }
+        orphan.foreach(clearScroll)
+      }
+
+      def close(): Unit = {
+        val current = synchronized {
+          closed = true
+          closedId = id
+          id = None
+          closedId
+        }
+        current.foreach(clearScroll)
+      }
+    }
+
+    def page(scroll: Scroll): Future[Option[Seq[SearchHit]]] =
+      scroll.nextRequest() match {
+        case None =>
+          Future.successful(None)
+
+        case Some(request) =>
+          request.map { response =>
+            // the scroll id first: even a timed-out page's scroll is to be cleared
+            if (response.isSuccess) scroll.received(response.result.scrollId)
+            val result = getResultOrError(response, "scroll")
+
+            if (result.isTimedOut)
+              throw new EdenaDataStoreException(
+                s"Elasticsearch scroll of '$indexName' timed out: some shards didn't answer in time, so the hits would be incomplete."
+              )
+
+            if (result.hits.hits.isEmpty) None else Some(result.hits.hits.toSeq)
+          }
+      }
+
+    Source
+      .unfoldResourceAsync[Seq[SearchHit], Scroll](
+        () => Future.successful(new Scroll()),
+        page,
+        scroll => {
+          scroll.close()
+          Future.successful(Done)
+        }
+      )
+      .mapConcat(identity)
   }
 
   private def logSerializationExecTime(

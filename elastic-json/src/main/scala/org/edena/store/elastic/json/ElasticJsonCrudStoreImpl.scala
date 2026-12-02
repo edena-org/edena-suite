@@ -1,5 +1,7 @@
 package org.edena.store.elastic.json
 
+import scala.concurrent.Future
+
 import com.google.inject.assistedinject.Assisted
 import org.edena.core.field.{FieldTypeId, FieldTypeSpec}
 import org.edena.core.store.{ContainsWordsCriterion, EqualsNullCriterion, NotEqualsNullCriterion, ValueCriterion}
@@ -28,7 +30,7 @@ private[elastic] final class ElasticJsonCrudStoreImpl @Inject()(
     @Assisted("fieldNamesAndTypes") fieldNamesAndTypes: Seq[(String, FieldTypeSpec)],
     @Assisted("setting") setting: Option[ElasticSetting],
     @Assisted("excludeIdMapping") excludeIdMapping: Boolean, // TODO: Derelease after migration
-    val client: ElasticClient,
+    val client: ElasticClient[Future],
     val configuration: Config
   ) extends ElasticCrudStore[JsObject, BSONObjectID](
     indexName,
@@ -79,7 +81,7 @@ private[elastic] final class ElasticJsonCrudStoreImpl @Inject()(
     id: BSONObjectID
   ) = {
     val stringSource = Json.stringify(elasticIdFormat.writes(entity))
-    ElasticDsl.update(stringId(id)) in index doc stringSource
+    ElasticDsl.updateById(index, stringId(id)) doc stringSource
   }
 
   override def updateFields(idFieldValues: Traversable[(BSONObjectID, JsObject)]) =

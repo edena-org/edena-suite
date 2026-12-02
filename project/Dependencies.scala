@@ -38,7 +38,9 @@ object Dependencies {
     val commonsIo = "2.18.0"
 
     // ES
-    val elastic4s = "8.19.1" // Latest 8.x - compatible with Akka 2.6.x, Play JSON 2.10.x, Jackson overridden to 2.18.x
+    // 9.1.1: the last elastic4s on Jackson 2 (9.3+ are on Jackson 3; there's no 9.2). Only its core and Java client
+    // modules are used, so its Akka modules' Akka 2.7+ (BSL) doesn't matter. Works with 8.19 and 9.x servers
+    val elastic4s = "9.1.1"
 
     // MONGO
     // reactivemongo-akkastream uses akka-stream 2.5.23

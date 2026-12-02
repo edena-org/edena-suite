@@ -12,9 +12,14 @@ import org.apache.http.impl.client.BasicCredentialsProvider
 import org.apache.http.auth.UsernamePasswordCredentials
 import org.apache.http.client.config.RequestConfig
 
+import cats.instances.future._
 import javax.inject.Provider
 import org.edena.core.store.EdenaDataStoreException
 import org.edena.core.util.LoggingSupport
+
+import scala.concurrent.ExecutionContext.Implicits.global
+import scala.concurrent.duration._
+import scala.concurrent.{Await, Future}
 
 /**
   * IOC provider of an Elastic client using the application config, which must be provided (overridden).
@@ -22,14 +27,15 @@ import org.edena.core.util.LoggingSupport
   * @since 2018
   * @author Peter Banda
   */
-trait ElasticClientProvider extends Provider[ElasticClient] with LoggingSupport {
+trait ElasticClientProvider extends Provider[ElasticClient[Future]] with LoggingSupport {
 
   protected def config: Config
 
-  protected def shutdownHook(client: ElasticClient): Unit =
-    scala.sys.addShutdownHook(client.close())
+  // the client closes asynchronously: waited for, as the JVM exits once the hooks are done
+  protected def shutdownHook(client: ElasticClient[Future]): Unit =
+    scala.sys.addShutdownHook(Await.ready(client.close(), ElasticClientProvider.CloseTimeout))
 
-  override def get(): ElasticClient = {
+  override def get(): ElasticClient[Future] = {
     val client = ElasticClient(crateHttpClient)
 
     // add a shutdown hook to the client
@@ -38,7 +44,7 @@ trait ElasticClientProvider extends Provider[ElasticClient] with LoggingSupport 
     client
   }
 
-  private def crateHttpClient(): HttpClient = {
+  private def crateHttpClient(): HttpClient[Future] = {
     val elasticConfig = ElasticInternalConfig(config)
     val options = elasticConfig.options
 
@@ -77,4 +83,8 @@ trait ElasticClientProvider extends Provider[ElasticClient] with LoggingSupport 
 
     client
   }
+}
+
+object ElasticClientProvider {
+  private[elastic] val CloseTimeout = 30.seconds
 }

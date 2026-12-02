@@ -20,7 +20,7 @@ class ElasticTextFieldTest extends AsyncFlatSpec with BeforeAndAfterAll with Ela
   private implicit val materializer: Materializer = instance[Materializer]
   private implicit val ec: scala.concurrent.ExecutionContext = materializer.executionContext
   private implicit lazy val actorSystem: ActorSystem = instance[ActorSystem]
-  private val client = instance[ElasticClient]
+  private val client = instance[ElasticClient[Future]]
   private val indices = Seq("fields", "no_source", "new_fields", "string_source", "converted_text", "converted_string", "reindex_rejected")
     .map("test_native_text_" + _)
   private val longNote = "A long note " + ("with many words " * 3000) + "and the final word omega."

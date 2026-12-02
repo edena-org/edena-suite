@@ -1,5 +1,7 @@
 package org.edena.store.elastic.json.omnisearch.nested
 
+import scala.concurrent.Future
+
 import com.sksamuel.elastic4s.ElasticClient
 import com.sksamuel.elastic4s.fields._
 import java.util.UUID
@@ -12,7 +14,7 @@ import org.edena.store.elastic.ElasticFieldMappingExtra._
 import NestedArticle.nestedArticleFormat
 
 private[nested] class ElasticNestedArticleStore @Inject()(
-  val client: ElasticClient,
+  val client: ElasticClient[Future],
   @Named(NestedArticleStoreModule.IndexNameKey) storeIndexName: String
 ) extends ElasticFormatCrudStore[NestedArticle, UUID](
   indexName = storeIndexName,
@@ -33,7 +35,7 @@ private[nested] class ElasticNestedArticleStore @Inject()(
     dateField("createdAt") store true,
 
     // Article-level dense vector
-    DenseVectorField("embedding", Section.EmbeddingDim)
+    DenseVectorField("embedding").dims(Section.EmbeddingDim)
       .index(true)
       .similarity(VectorSimilarity.Cosine),
 
@@ -41,7 +43,7 @@ private[nested] class ElasticNestedArticleStore @Inject()(
     nestedField("sections") fields Seq(
       textField("title") analyzer "standard",
       textField("text") analyzer "standard",
-      DenseVectorField("embedding", Section.EmbeddingDim)
+      DenseVectorField("embedding").dims(Section.EmbeddingDim)
         .index(true)
         .similarity(VectorSimilarity.Cosine)
     )

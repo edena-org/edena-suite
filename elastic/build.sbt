@@ -7,12 +7,11 @@ description := "Provides a convenient access layer for Elastic Search based on E
 
 libraryDependencies ++= Seq(
   "nl.gn0s1s" %% "elastic4s-core" % Versions.elastic4s, // exclude("com.vividsolutions" ,"jts"), // jts is LGPL licensed (up to version 1.14)
-  "nl.gn0s1s" %% "elastic4s-client-esjava" % Versions.elastic4s,
-  "nl.gn0s1s" %% "elastic4s-client-akka" % Versions.elastic4s,
-  //  "nl.gn0s1s" %% "elastic4s-http" % Versions.elastic4s,
-  "nl.gn0s1s" %% "elastic4s-http-streams" % Versions.elastic4s
+  // the Java REST client; no elastic4s Akka module (akka-http client, scroll publisher): the scroll streams are
+  // edena's own (ElasticReadonlyStore.scrollSource)
+  "nl.gn0s1s" %% "elastic4s-client-esjava" % Versions.elastic4s
 ).map(
-  // elastic4s 8.19.1 asks for Jackson 2.21, which Spark 4.0 and Play 2.9 aren't built for. Excluded, also from the
+  // elastic4s 9.1.1 asks for Jackson 2.20, which Spark 4.0 and Play 2.9 aren't built for. Excluded, also from the
   // published POM, and declared at the suite's version in the root build.sbt
   _.excludeAll(ExclusionRule("com.fasterxml.jackson.core"), ExclusionRule("com.fasterxml.jackson.module"))
 )

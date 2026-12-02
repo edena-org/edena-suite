@@ -15,6 +15,6 @@ class PlayElasticClientProvider extends ElasticClientProvider {
 
   override protected def config = configuration.underlying
 
-  override protected def shutdownHook(client: ElasticClient): Unit =
-    lifecycle.addStopHook(() => Future.successful(client.close()))
+  override protected def shutdownHook(client: ElasticClient[Future]): Unit =
+    lifecycle.addStopHook(() => client.close())
 }

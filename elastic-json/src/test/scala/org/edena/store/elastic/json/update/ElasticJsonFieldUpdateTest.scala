@@ -27,7 +27,7 @@ class ElasticJsonFieldUpdateTest extends AsyncFlatSpec with BeforeAndAfterAll wi
   private implicit val materializer: Materializer = instance[Materializer]
   private implicit val ec: scala.concurrent.ExecutionContext = materializer.executionContext
   private implicit lazy val actorSystem: ActorSystem = instance[ActorSystem]
-  private val client = instance[ElasticClient]
+  private val client = instance[ElasticClient[Future]]
   private val indices = Seq("fields", "bulk", "pages").map("test_json_field_update_" + _)
 
   private val fields = Seq(
