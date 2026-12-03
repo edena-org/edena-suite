@@ -1,0 +1,63 @@
+@import org.edena.ada.server.models.datatrans.ExplodeTransformation
+@import views.html.datasettrans.dataSetTypeahead
+@import views.html.elements.{inputText, textarea, checkbox}
+@import org.edena.play.controllers.WebContext
+@import org.edena.play.controllers.WebContext._
+@import reactivemongo.api.bson.BSONObjectID
+
+@(
+    id: Option[BSONObjectID],
+    form: Form[ExplodeTransformation]
+)(
+    implicit webContext: WebContext
+)
+
+@dataSetTypeahead("explodeTransformation", "sourceDataSetId", form, id, Some("Exploded"))
+
+<p class="text-muted">
+    Turns the elements of array fields into the rows of a new data set (e.g. a document's diagnoses to a row per diagnosis):
+    a row per element, with the element, its index (from 0) and the copied fields of the source row. Several arrays are
+    exploded by the same index (a shorter one has no element in the last rows; an index with only nulls gives no row); at
+    most one of them can be a Json array. The element of a scalar array is a field with the array's name, type and label.
+    The element of a Json array is an object, whose keys are fields (a nested object's keys as <code>key_nestedKey</code>,
+    other characters than letters and digits as <code>_</code>), with the types inferred from the values unless declared
+    below. A string is a value (only an empty one is undefined, not e.g. "NA"). On Elasticsearch, a null inside an array
+    isn't read, so the elements after it move up a position.
+</p>
+
+@inputText("explodeTransformation", "arrayFieldNames", form)
+
+@inputText("explodeTransformation", "copyFieldNames", form)
+
+@inputText("explodeTransformation", "keyPrefix", form, Seq(Symbol("_helpModal") -> "<p>The prefix of the names of the fields of the Json elements' keys, e.g. <code>lab_</code>. Needed if a key has the name of another result field.</p>"))
+
+@textarea("explodeTransformation", "jsonKeys", form, Seq(Symbol("rows") -> 6))
+
+<div class="text-muted small">
+    <p>
+        Keys of the Json elements with a declared type (not inferred, e.g. a code that must stay a String, not an enum or a
+        number) or a label: <code>key</code> (without the prefix), optionally <code>fieldType</code> (String, Text, Integer,
+        Double, Boolean, Date or Json, which keeps a nested object whole; not Enum), <code>isArray</code> (with a type),
+        <code>label</code>. A value not valid for its type fails the run (before anything is written).
+    </p>
+<pre>[
+  {"key": "code", "fieldType": "String", "label": "Code"},
+  {"key": "value"}
+]</pre>
+</div>
+
+@checkbox("explodeTransformation", "onlyListedKeys", form, Seq(Symbol("_helpModal") -> "<p>Keep only the keys listed in the Json keys, otherwise all the keys of the elements (read from the data).</p>"))
+
+@inputText("explodeTransformation", "indexFieldName", form, Seq(Symbol("_helpModal") -> "<p>The field of an element's index in the array (from 0). Default: the first array's name + <code>_index</code>.</p>"))
+
+@inputText("explodeTransformation", "parentIdFieldName", form, Seq(Symbol("_helpModal") -> "<p>If given, a field (a String) with the id of the source row.</p>"))
+
+@checkbox("explodeTransformation", "keepEmpty", form, Seq(Symbol("_helpModal") -> "<p>A source row whose arrays are all empty or undefined gives a row with only the copied fields (and the parent id), otherwise none.</p>"))
+
+@inputText("explodeTransformation", "maxElements", form, Seq(Symbol("_helpModal") -> "<p>Only the first elements of a source row's arrays.</p>"))
+
+@inputText("explodeTransformation", "categoryName", form, Seq(Symbol("_helpModal") -> "<p>The category of the fields of the Json elements' keys, the index and the parent id; created if the data set has none with this name.</p>"))
+
+@inputText("explodeTransformation", "maxEnumValuesCount", form, Seq(Symbol("_helpModal") -> "<p>The inference of a Json key's type: at most this many distinct values make an enum. Default: 20; 0 for no enums.</p>"))
+@inputText("explodeTransformation", "minAvgValuesPerEnum", form, Seq(Symbol("_helpModal") -> "<p>The inference of a Json key's type: an enum needs at least this many values per distinct one. Default: 1.5.</p>"))
+@inputText("explodeTransformation", "minTextLength", form, Seq(Symbol("_helpModal") -> "<p>The inference of a Json key's type: a string whose longest value has at least this many characters is a <b>Text</b> (full-text search, but no sorting or grouping) instead of a String. Default: 50.</p>"))
