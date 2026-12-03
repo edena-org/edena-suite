@@ -1348,6 +1348,10 @@ private[services] class DataSetServiceImpl @Inject()(
         targetDsa.dataSetStore.saveAsStream(inputSource, streamSpec)
       }
 
+      // the rows readable at once (on Elasticsearch searchable, otherwise only after its refresh interval), e.g. by a
+      // transformation run right after
+      _ <- targetDsa.dataSetStore.flushOps
+
       // checks if filters exist for the new data set
       noFilters <- targetDsa.filterStore.count().map(_ == 0)
 

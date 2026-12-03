@@ -72,7 +72,16 @@ abstract class ElasticSaveStore[E, ID](
         (id, identity.set(entity, id))
     }
 
-  override def flushOps = {
+  // a flush commits the index but doesn't make the documents searchable (Elasticsearch refreshes only its internal
+  // reader): the refresh does, so that a find or count right after sees every document written before
+  override def flushOps =
+    for {
+      _ <- flushAux
+      _ <- refreshAux
+    } yield
+      ()
+
+  private def flushAux = {
     client execute ElasticDsl.flushIndex(indexName) map (checkUnlessNoIndex(_, "flush"))
   }.recover(
     handleExceptions

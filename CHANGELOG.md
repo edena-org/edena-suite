@@ -55,6 +55,7 @@
 
 - **Omni search, highlight and aggregate calls fail their `Future`** when their request can't be built (e.g. a setting a query can't take), rather than throwing from the call, as an error from Elasticsearch does.
 - **Flush and refresh check Elasticsearch's answer**: `flushOps` and `refresh` ignored it, so an error (e.g. no privilege for the index) passed as a success. They now fail on it; a missing index still passes, as it has nothing to flush or refresh.
+- **A transformation right after an import or another transformation sees its rows**: on an Elasticsearch data set it failed with "the data set ... is empty" (or read only some of the rows) when started within about a second, the refresh interval, as the import or transformation returned before Elasticsearch made its rows searchable. `flushOps` of an Elasticsearch store now also refreshes the index (an Elasticsearch flush commits it but doesn't make new documents searchable), and an import (run by the central importer, as the *Execute* action and the scheduler do) and the transformations writing a new data set (`DataSetService.saveDerivedDataSet`) end with it, as the in-place row functions already did.
 
 ### Dependencies
 
