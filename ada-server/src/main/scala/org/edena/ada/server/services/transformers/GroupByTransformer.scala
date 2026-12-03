@@ -1,12 +1,9 @@
 package org.edena.ada.server.services.transformers
 
 import org.edena.ada.server.AdaException
-import org.edena.ada.server.models.Category
-import org.edena.ada.server.models.DataSetFormattersAndIds.FieldIdentity
 import org.edena.ada.server.models.datatrans.GroupByTransformation
 import org.edena.ada.server.services.transformers.groupby.{GroupByFlow, GroupByPlan}
 import org.edena.core.store.AscSort
-import org.edena.core.store.Criterion._
 import org.edena.store.json.{BSONObjectIDFormat, JsObjectIdentity}
 import play.api.libs.json.Json
 
@@ -77,31 +74,6 @@ private class GroupByTransformer extends AbstractDataSetTransformer[GroupByTrans
       messageLogger.info(
         s"Grouped ${counts.rows.get} rows of '${spec.sourceDataSetId}' into ${counts.groups.get} rows of '${spec.resultDataSetId}'."
       )
-
-  // creates the categories and sets them to the fields
-  private def saveNewCategories(
-    dataSetId: String,
-    fieldCategoryNames: Map[String, String]
-  ): Future[Unit] =
-    if (fieldCategoryNames.isEmpty)
-      Future.unit
-    else
-      for {
-        dsa <- dsaf.getOrError(dataSetId)
-
-        categoryNames = fieldCategoryNames.values.toSeq.distinct
-
-        categoryIds <- dsa.categoryStore.save(categoryNames.map(new Category(_)))
-
-        categoryNameIdMap = categoryNames.zip(categoryIds.toSeq).toMap
-
-        fields <- dsa.fieldStore.find(FieldIdentity.name #-> fieldCategoryNames.keys.toSeq)
-
-        _ <- dsa.fieldStore.update(
-          fields.map(field => field.copy(categoryId = fieldCategoryNames.get(field.name).flatMap(categoryNameIdMap.get)))
-        )
-      } yield
-        ()
 
   override protected def execInternal(spec: GroupByTransformation) = ??? // not called
 }

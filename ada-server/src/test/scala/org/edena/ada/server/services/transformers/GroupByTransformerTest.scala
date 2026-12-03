@@ -1,6 +1,5 @@
 package org.edena.ada.server.services.transformers
 
-import java.lang.reflect.{InvocationHandler, Method, Proxy}
 import java.util.concurrent.ConcurrentLinkedQueue
 
 import akka.actor.ActorSystem
@@ -13,6 +12,7 @@ import org.edena.ada.server.models.datatrans.DataSetTransformation._
 import org.edena.ada.server.models.datatrans._
 import org.edena.ada.server.models.{Category, Field, Message}
 import org.edena.ada.server.services.DataSetService
+import org.edena.ada.server.services.transformers.ServiceStubs.stub
 import org.edena.ada.server.services.transformers.groupby.GroupByValues
 import org.edena.core.field.FieldTypeId
 import org.edena.core.store._
@@ -27,7 +27,6 @@ import reactivemongo.api.bson.BSONObjectID
 import scala.concurrent.duration._
 import scala.concurrent.{Await, Future}
 import scala.jdk.CollectionConverters._
-import scala.reflect.{ClassTag, classTag}
 import scala.util.Try
 
 // runs of a group-by transformation with in-memory stores, and stubs (dynamic proxies) of the other services
@@ -248,25 +247,6 @@ class GroupByTransformerTest extends AnyFlatSpec with Matchers with BeforeAndAft
         )
       )
   }
-
-  // a stub of the interface, delegating to `handle` (by method name and args)
-  private def stub[T: ClassTag](handle: PartialFunction[(String, Seq[AnyRef]), AnyRef]): T =
-    Proxy.newProxyInstance(
-      getClass.getClassLoader,
-      Array(classTag[T].runtimeClass),
-      new InvocationHandler {
-        override def invoke(proxy: AnyRef, method: Method, args: Array[AnyRef]) = {
-          val nameAndArgs = (method.getName, Option(args).map(_.toSeq).getOrElse(Nil))
-          nameAndArgs match {
-            case ("toString", Nil) => "stub"
-            case ("hashCode", Nil) => Int.box(System.identityHashCode(proxy))
-            case ("equals", Seq(other)) => Boolean.box(proxy eq other)
-            case _ if handle.isDefinedAt(nameAndArgs) => handle(nameAndArgs)
-            case _ => throw new UnsupportedOperationException(s"Stub method '${method.getName}' not supported.")
-          }
-        }
-      }
-    ).asInstanceOf[T]
 }
 
 // an in-memory store of categories, giving a saved one an id

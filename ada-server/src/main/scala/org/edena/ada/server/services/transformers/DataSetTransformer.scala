@@ -8,7 +8,9 @@ import javax.inject.Inject
 import org.edena.ada.server.AdaException
 import org.edena.ada.server.field.FieldTypeHelper
 import org.edena.ada.server.models._
+import org.edena.ada.server.models.DataSetFormattersAndIds.FieldIdentity
 import org.edena.ada.server.dataaccess.StoreTypes._
+import org.edena.core.store.Criterion._
 import org.edena.ada.server.dataaccess.dataset.{DataSetAccessor, DataSetAccessorFactory}
 import org.edena.ada.server.services.DataSetService
 import org.edena.ada.server.util.MessageLogger
@@ -50,6 +52,35 @@ private[transformers] abstract class DataSetTransformerBase[T <: DataSetTransfor
         throw new AdaException(s"Won't perform a transformation because the data set '${dataSetId}' is empty.")
       dsa
     }
+
+  /**
+    * Creates categories in a data set and sets them to its fields.
+    *
+    * @param fieldCategoryNames the names of the fields and of their (new) categories
+    */
+  protected def saveNewCategories(
+    dataSetId: String,
+    fieldCategoryNames: Map[String, String]
+  ): Future[Unit] =
+    if (fieldCategoryNames.isEmpty)
+      Future.unit
+    else
+      for {
+        dsa <- dsaf.getOrError(dataSetId)
+
+        categoryNames = fieldCategoryNames.values.toSeq.distinct
+
+        categoryIds <- dsa.categoryStore.save(categoryNames.map(new Category(_)))
+
+        categoryNameIdMap = categoryNames.zip(categoryIds.toSeq).toMap
+
+        fields <- dsa.fieldStore.find(FieldIdentity.name #-> fieldCategoryNames.keys.toSeq)
+
+        _ <- dsa.fieldStore.update(
+          fields.map(field => field.copy(categoryId = fieldCategoryNames.get(field.name).flatMap(categoryNameIdMap.get)))
+        )
+      } yield
+        ()
 }
 
 // a transformer whose result (a dictionary and a stream of records produced by `execInternal`) is saved as a new data set
