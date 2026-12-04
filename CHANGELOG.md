@@ -1,9 +1,10 @@
 # Changelog
 
-## 1.3.0 (unreleased)
+## 1.3.0 (2026-12-04)
 
 ### Upgrading from 1.2.0
 
+- Java 17 or 21, as for 1.2.0. Spark 4.0 doesn't run on Java 24 or later, so neither do the processes that start it (`edena-spark_ml`, e.g. the Ada web app): Hadoop 3.4's login calls `Subject.getSubject`, which always fails since Java 24, and on Java 27 Spark's memory access fails too (`jdk.internal.ref.Cleaner` is gone). The other modules' tests pass on Java 27.
 - elastic4s 9 (see *Dependencies*) is source-incompatible in a few places that dependants use directly:
   - `ElasticClient` takes its effect type: `ElasticClient[Future]` (`scala.concurrent.Future`), also in Guice bindings and `@Inject` parameters.
   - `DenseVectorField(name, dims)` and its overloads with `index` and `similarity` are gone (the second parameter is now the element type). They also set the field's `index` and `similarity`, `false` and `L2Norm` unless given, so the same mapping is `DenseVectorField(name).dims(dims).index(false).similarity(L2Norm)`; a field left without them gets Elasticsearch's defaults (indexed, `cosine`), which an existing index's mapping can't change to.

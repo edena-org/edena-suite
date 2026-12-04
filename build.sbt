@@ -2,7 +2,7 @@ name := "edena-suite"
 
 organization in ThisBuild := "org.edena"
 scalaVersion in ThisBuild := "2.13.18" // Play 2.9.12 and Play WS 2.2.18 are built with 2.13.18 (Spark 4.0 needs 2.13.16+)
-version in ThisBuild := "1.3.0-SNAPSHOT"
+version in ThisBuild := "1.3.0"
 isSnapshot in ThisBuild := true
 
 // the root project only aggregates the modules: nothing to publish (its empty jar went into the 1.2.0 bundle)

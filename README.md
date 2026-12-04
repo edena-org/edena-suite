@@ -1,4 +1,4 @@
-# Edena Suite [![version](https://img.shields.io/badge/version-1.2.0-green.svg)](https://peterbanda.net) [![License](https://img.shields.io/badge/License-Apache%202.0-lightgrey.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+# Edena Suite [![version](https://img.shields.io/badge/version-1.3.0-green.svg)](https://peterbanda.net) [![License](https://img.shields.io/badge/License-Apache%202.0-lightgrey.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
 Edena Suite is a comprehensive data discovery and analytics platform built with Scala and Play Framework. It's designed for data exploration, statistical analysis, and machine learning workflows with support for multiple storage backends and ML frameworks.
 
@@ -179,9 +179,9 @@ Play Framework web application (main UI)
 
 ## Using Edena as a dependency
 
-The modules are on Maven Central, e.g. `libraryDependencies += "org.edena" %% "ada-web" % "1.2.0"`.
+The modules are on Maven Central, e.g. `libraryDependencies += "org.edena" %% "ada-web" % "1.3.0"`.
 
-- **Scala 2.13.18** or later and **Java 17 or 21**. Processes running Spark (e.g. Ada) need Spark's `--add-opens` JVM options (see the [changelog](CHANGELOG.md)).
+- **Scala 2.13.18** or later and **Java 17 or 21** (Spark 4.0 doesn't run on Java 24 or later, see the changelog's 1.3.0). Processes running Spark (e.g. Ada) need Spark's `--add-opens` JVM options (see the [changelog](CHANGELOG.md)).
 - **Copy these version schemes** into your build: Spark 4 and Play 2.9 depend on incompatible versions of these libraries, and sbt refuses to resolve them together (an eviction error). A library's build can't publish them.
   ```scala
   ThisBuild / libraryDependencySchemes ++= Seq(

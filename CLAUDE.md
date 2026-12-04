@@ -28,7 +28,7 @@ Edena Suite is a comprehensive data discovery and analytics platform built with 
 ### Key Dependencies
 - **Scala**: 2.13.18
 - **Play Framework**: 2.9.12
-- **Apache Spark**: 4.0.4 (runs on JDK 17 and 21; needs Spark's `--add-opens` JVM options, see CHANGELOG)
+- **Apache Spark**: 4.0.4 (runs on JDK 17 and 21; needs Spark's `--add-opens` JVM options, see CHANGELOG). Not on JDK 24+: Hadoop 3.4.1's `Subject.getSubject` always throws there (Hadoop 3.4.3+ doesn't call it), and on JDK 27 spark-unsafe needs the removed `jdk.internal.ref.Cleaner` (Spark 4.3.0 is the first that handles it, and brings Jackson 2.21 and Netty 4.2). The other modules build and pass their tests on JDK 27.
 - **MongoDB**: ReactiveMongo 1.1.0-RC12
 - **Elasticsearch**: Elastic4S 9.1.1 with the Java REST client only, no elastic4s Akka module (works with ES 8.19 and 9.x servers; 9.1 is the last elastic4s on Jackson 2, and its 9.3+ Akka modules need the BSL-licensed Akka 2.7+). `ElasticClient[Future]`; Jackson overridden to 2.18.x
 - **Apache Ignite**: 2.17.0
