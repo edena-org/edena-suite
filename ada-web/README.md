@@ -9,7 +9,7 @@ Ada's main features include a visually pleasing and intuitive web UI for an inte
 #### Installation
 
 Install all the components including Mongo and Elastic Search _manually_, which gives a full control and all configurability options at the expense of moderate installation and maintenance effort. The complete guides are availble for  [Linux](Installation_Linux.md) and [MacOS](Installation_MacOS.md).
-Note that if instead of installing a stand alone Ada app you want to use the _Ada web_ libraries in your project you can do so by adding the following dependencies in *build.sbt* (with **Scala 2.13**, 2.13.18 or later, and **Java 17 or 21**)
+Note that if instead of installing a stand alone Ada app you want to use the _Ada web_ libraries in your project you can do so by adding the following dependencies in *build.sbt* (with **Scala 2.13**, 2.13.18 or later, and **Java 17 or later** (tested with 17, 21, 25 and 27))
 
 ```
 "org.edena" %% "ada-web" % "1.3.0",

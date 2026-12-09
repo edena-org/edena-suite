@@ -20,12 +20,10 @@ routesImport ++= Seq(
 
 libraryDependencies ++= Seq(ehcache)
 
-// pac4j 6.3 asks for Jackson 2.19: excluded, also from the published POM; the suite's version is declared below
-val pac4jJacksonExclusions = Seq(ExclusionRule("com.fasterxml.jackson.core"), ExclusionRule("com.fasterxml.jackson.datatype"))
-
+// pac4j 6.3 asks for Jackson 2.19, below the suite's version, which is declared below
 libraryDependencies ++= Seq(
-  "org.pac4j" %% "play-pac4j" % Versions.playPac4j excludeAll (pac4jJacksonExclusions: _*),
-  "org.pac4j" % "pac4j-oidc" % Versions.pac4jOidc excludeAll (pac4jJacksonExclusions: _*),
+  "org.pac4j" %% "play-pac4j" % Versions.playPac4j,
+  "org.pac4j" % "pac4j-oidc" % Versions.pac4jOidc,
 
   "org.reactivemongo" %% "play2-reactivemongo" % Versions.playMongo,  // Mongo Play
   "com.typesafe.play" %% "play-mailer" % Versions.playMailer,         // to send emails
@@ -91,7 +89,7 @@ libraryDependencies ++= Seq(
 libraryDependencies ++= Seq(
   "com.fasterxml.jackson.module" %% "jackson-module-scala" % Versions.jackson,
   "com.fasterxml.jackson.core" % "jackson-core" % Versions.jackson,
-  "com.fasterxml.jackson.core" % "jackson-annotations" % Versions.jackson,
+  "com.fasterxml.jackson.core" % "jackson-annotations" % Versions.jacksonAnnotations,
   "com.fasterxml.jackson.core" % "jackson-databind" % Versions.jackson,
   "com.fasterxml.jackson.datatype" % "jackson-datatype-jdk8" % Versions.jackson,
   "com.fasterxml.jackson.datatype" % "jackson-datatype-jsr310" % Versions.jackson,

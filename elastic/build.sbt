@@ -10,11 +10,7 @@ libraryDependencies ++= Seq(
   // the Java REST client; no elastic4s Akka module (akka-http client, scroll publisher): the scroll streams are
   // edena's own (ElasticReadonlyStore.scrollSource)
   "nl.gn0s1s" %% "elastic4s-client-esjava" % Versions.elastic4s
-).map(
-  // elastic4s 9.1.1 asks for Jackson 2.20, which Spark 4.0 and Play 2.9 aren't built for. Excluded, also from the
-  // published POM, and declared at the suite's version in the root build.sbt
-  _.excludeAll(ExclusionRule("com.fasterxml.jackson.core"), ExclusionRule("com.fasterxml.jackson.module"))
-)
+) // its Jackson (2.20) is below the suite's version, which the root build.sbt declares for this module
 
 libraryDependencies ++= Seq(
   "com.sksamuel.exts" %% "exts" % "1.61.1", // Utilities library (Logging, StringOption, etc.)

@@ -28,9 +28,9 @@ Edena Suite is a comprehensive data discovery and analytics platform built with 
 ### Key Dependencies
 - **Scala**: 2.13.18
 - **Play Framework**: 2.9.12
-- **Apache Spark**: 4.0.4 (runs on JDK 17 and 21; needs Spark's `--add-opens` JVM options, see CHANGELOG). Not on JDK 24+: Hadoop 3.4.1's `Subject.getSubject` always throws there (Hadoop 3.4.3+ doesn't call it), and on JDK 27 spark-unsafe needs the removed `jdk.internal.ref.Cleaner` (Spark 4.3.0 is the first that handles it, and brings Jackson 2.21 and Netty 4.2). The other modules build and pass their tests on JDK 27.
+- **Apache Spark**: 4.3.0 (tested on JDK 17, 21, 25 and 27; needs Spark's JVM options: `Dependencies.sparkJvmOptions`, from spark-launcher's `JavaModuleOptions`, applied to the forked tests and runs and ada-web's start script; `sbt adaWeb/run` needs them in `SBT_OPTS`). Spark 4.0 can't run on JDK 24+ (Hadoop 3.4.1's `Subject.getSubject`) or 27 (spark-unsafe needs the removed `jdk.internal.ref.Cleaner`). Brings Hadoop 3.5.0, Netty 4.2 and Jackson 2.21, which the suite pins (`Versions.netty`, `Versions.jackson`).
 - **MongoDB**: ReactiveMongo 1.1.0-RC12
-- **Elasticsearch**: Elastic4S 9.1.1 with the Java REST client only, no elastic4s Akka module (works with ES 8.19 and 9.x servers; 9.1 is the last elastic4s on Jackson 2, and its 9.3+ Akka modules need the BSL-licensed Akka 2.7+). `ElasticClient[Future]`; Jackson overridden to 2.18.x
+- **Elasticsearch**: Elastic4S 9.1.1 with the Java REST client only, no elastic4s Akka module (works with ES 8.19 and 9.x servers; 9.1 is the last elastic4s on Jackson 2, and its 9.3+ Akka modules need the BSL-licensed Akka 2.7+). `ElasticClient[Future]`; Jackson overridden to 2.21.x
 - **Apache Ignite**: 2.17.0
 - **GraalVM**: For polyglot scripting (JavaScript, Python)
 - **Akka**: 2.6.21
@@ -115,7 +115,7 @@ The project follows a clear dependency hierarchy:
 - `store-json`, `ignite`, `scripting`, `kafka`, and `play` build on `json`, which depends on `core`.
 - `ml-spark`, `ml-dl4j`, `elastic`, and the deprecated `ws` module depend on `core`; `elastic-util` depends on `ws`.
 - Shared dependency versions live in `project/Dependencies.scala`; module-specific dependencies live in each module's `build.sbt`.
-- `dependencyOverrides` and `libraryDependencySchemes` aren't published (POM or ivy.xml): they hold for this build only. For a pin to reach a downstream build, the module that brings the library declares it at the pinned version (the root `build.sbt`'s `jacksonDeps`, `nettyDeps`), and a lower pin also excludes the higher requests (elastic4s' and pac4j's Jackson). Declare only libraries already on the module's classpath.
+- `dependencyOverrides` and `libraryDependencySchemes` aren't published (POM or ivy.xml): they hold for this build only. For a pin to reach a downstream build, the module that brings the library declares it at the pinned version (the root `build.sbt`'s `jacksonDeps`, `nettyDeps`), and a lower pin would also exclude the higher requests (none now: elastic4s and pac4j ask for a lower Jackson). Declare only libraries already on the module's classpath.
 - To check what a downstream build gets: publish to a local Maven directory (`set every publishTo := Some(MavenCache("x", file(...)))`, then `publish`), resolve the modules in a separate build that has only that directory, Maven Central and Confluent as resolvers (no local ivy) plus the README's `libraryDependencySchemes`, and compare each module's `export <module>/Runtime/dependencyClasspath` with this build's.
 
 ### Dataset and Field Flow
@@ -261,7 +261,7 @@ The project follows a clear dependency hierarchy:
 - **Apache Spark**: ML processing (local mode by default)
 
 ### Development Environment
-- **JDK**: Java 17 or 21 (Spark 4 requires 17+)
+- **JDK**: Java 17 or later, tested with 17, 21, 25 and 27 (Spark 4 requires 17+)
 - **SBT**: 1.9.6 or higher
 - **Node.js**: For frontend asset compilation
 - **Git**: Version control

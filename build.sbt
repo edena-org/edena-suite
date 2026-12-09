@@ -1,7 +1,7 @@
 name := "edena-suite"
 
 organization in ThisBuild := "org.edena"
-scalaVersion in ThisBuild := "2.13.18" // Play 2.9.12 and Play WS 2.2.18 are built with 2.13.18 (Spark 4.0 needs 2.13.16+)
+scalaVersion in ThisBuild := "2.13.18" // Play 2.9.12 and Play WS 2.2.18 are built with 2.13.18 (Spark 4.3 needs 2.13.18)
 version in ThisBuild := "1.3.0"
 isSnapshot in ThisBuild := true
 
@@ -32,7 +32,7 @@ val akkaCoreLibs = Seq(
 val jacksonLibs = Seq(
   "com.fasterxml.jackson.core"       % "jackson-core"                   % Dependencies.Versions.jackson,
   "com.fasterxml.jackson.core"       % "jackson-databind"               % Dependencies.Versions.jackson,
-  "com.fasterxml.jackson.core"       % "jackson-annotations"            % Dependencies.Versions.jackson,
+  "com.fasterxml.jackson.core"       % "jackson-annotations"            % Dependencies.Versions.jacksonAnnotations,
   "com.fasterxml.jackson.datatype"   % "jackson-datatype-jdk8"          % Dependencies.Versions.jackson,
   "com.fasterxml.jackson.datatype"   % "jackson-datatype-jsr310"        % Dependencies.Versions.jackson,
   "com.fasterxml.jackson.datatype"   % "jackson-datatype-joda"          % Dependencies.Versions.jackson,
@@ -75,9 +75,9 @@ val playLibs = Seq(
 )
 
 val nettyLibs = Seq(
-  "netty-all", "netty-buffer", "netty-codec", "netty-codec-http",
+  "netty-all", "netty-buffer", "netty-codec", "netty-codec-base", "netty-codec-compression", "netty-codec-dns", "netty-codec-http",
   "netty-codec-http2", "netty-codec-socks", "netty-common",
-  "netty-handler", "netty-handler-proxy", "netty-resolver",
+  "netty-handler", "netty-handler-proxy", "netty-resolver", "netty-resolver-dns",
   "netty-transport", "netty-transport-classes-epoll",
   "netty-transport-classes-kqueue", "netty-transport-native-epoll",
   "netty-transport-native-kqueue", "netty-transport-native-unix-common"
@@ -98,8 +98,8 @@ val commonsIoLibs = Seq(
 // Pins that a downstream build gets too. dependencyOverrides (above and below) aren't published, in the POMs or
 // ivy.xml, so they hold for this build only. A downstream build takes the highest version requested, so a module
 // declares the pinned libraries that its dependencies bring at other versions: a pin above theirs wins as is (Netty,
-// Jackson above play-json's 2.14), a pin below needs the higher requests excluded, as elastic4s' and pac4j's Jackson
-// (elastic/build.sbt, ada-web/build.sbt); exclusions are published. Only declare libraries that are already on the
+// Jackson above play-json's 2.14, elastic4s' 2.20 and pac4j's 2.19), a pin below would need the higher requests
+// excluded (exclusions are published). Only declare libraries that are already on the
 // module's classpath. How to check what a downstream build gets: CLAUDE.md (Module Dependencies).
 def jacksonDeps(names: String*): Seq[ModuleID] = {
   val deps = jacksonLibs.filter(m => names.contains(m.name))
@@ -112,19 +112,25 @@ val jacksonPlayJsonDeps = jacksonDeps(
   "jackson-core", "jackson-databind", "jackson-annotations", "jackson-datatype-jdk8", "jackson-datatype-jsr310"
 )
 
-// the Netty modules Spark brings (at 4.1.118): the native transports as Spark declares them, and netty-all with Spark's
+// the Netty modules Spark brings (at 4.2.13): the native transports as Spark declares them, and netty-all with Spark's
 // exclusions (as a direct dependency, netty-all brings its optional modules too)
 val nettyAllExclusions = Seq(
   "netty-codec-haproxy", "netty-codec-memcache", "netty-codec-mqtt", "netty-codec-redis", "netty-codec-smtp",
-  "netty-codec-stomp", "netty-codec-xml", "netty-resolver-dns-classes-macos", "netty-resolver-dns-native-macos",
-  "netty-transport-rxtx", "netty-transport-sctp", "netty-transport-udt", "netty-handler-ssl-ocsp"
-).map(ExclusionRule("io.netty", _))
+  "netty-codec-stomp", "netty-codec-xml", "netty-codec-http3", "netty-codec-marshalling", "netty-codec-classes-quic",
+  "netty-codec-native-quic", "netty-codec-protobuf", "netty-resolver-dns-classes-macos", "netty-resolver-dns-native-macos",
+  "netty-transport-rxtx", "netty-transport-sctp", "netty-transport-udt", "netty-transport-classes-io_uring",
+  "netty-transport-native-io_uring", "netty-handler-ssl-ocsp"
+).map(ExclusionRule("io.netty", _)) :+ ExclusionRule("org.jctools", "jctools-core")
 
 val nettyDeps = Seq(
-  "netty-buffer", "netty-codec", "netty-codec-dns", "netty-codec-http", "netty-codec-http2", "netty-codec-socks",
+  "netty-buffer", "netty-codec-base", "netty-codec-compression", "netty-codec-dns", "netty-codec-http", "netty-codec-http2", "netty-codec-socks",
   "netty-common", "netty-handler", "netty-handler-proxy", "netty-resolver", "netty-resolver-dns", "netty-transport",
   "netty-transport-classes-epoll", "netty-transport-classes-kqueue", "netty-transport-native-unix-common"
 ).map(m => "io.netty" % m % Dependencies.Versions.netty) ++
+  // 4.2's netty-codec depends on netty-codec-protobuf and -marshalling, which Spark excludes (as from netty-all)
+  Seq(("io.netty" % "netty-codec" % Dependencies.Versions.netty).excludeAll(
+    ExclusionRule("io.netty", "netty-codec-protobuf"), ExclusionRule("io.netty", "netty-codec-marshalling")
+  )) ++
   Seq("linux-x86_64", "linux-aarch_64").map(c => "io.netty" % "netty-transport-native-epoll" % Dependencies.Versions.netty classifier c) ++
   Seq("osx-x86_64", "osx-aarch_64").map(c => "io.netty" % "netty-transport-native-kqueue" % Dependencies.Versions.netty classifier c) :+
   ("io.netty" % "netty-all" % Dependencies.Versions.netty).excludeAll(nettyAllExclusions: _*)
@@ -218,9 +224,13 @@ lazy val mlSpark = (project in file("ml-spark"))
     aggregate in test := false,
     aggregate in testOnly := false,
     libraryDependencies ++= nettyDeps ++ jacksonDeps(
-      "jackson-core", "jackson-databind", "jackson-annotations", "jackson-datatype-jsr310", "jackson-module-scala"
+      "jackson-core", "jackson-databind", "jackson-annotations", "jackson-datatype-jsr310", "jackson-module-scala",
+      "jackson-dataformat-yaml" // Spark 4.3's spark-sql and spark-catalyst bring it
     ),
-    dependencyOverrides ++= jacksonLibs
+    dependencyOverrides ++= jacksonLibs,
+    Test / javaOptions ++= Dependencies.sparkJvmOptions,
+    run / fork := true, // the examples (sbt "mlSpark/runMain examples.SimpleClassification") with Spark's options
+    run / javaOptions ++= Dependencies.sparkJvmOptions
   )
 
 lazy val mlDl4j = (project in file("ml-dl4j"))
@@ -268,7 +278,8 @@ lazy val adaServer = (project in file("ada-server"))
   .settings(
     aggregate in test := false,
     aggregate in testOnly := false,
-    dependencyOverrides ++= akkaLibs ++ jacksonLibs ++ playJsonLibs ++ playWsLibs
+    dependencyOverrides ++= akkaLibs ++ jacksonLibs ++ playJsonLibs ++ playWsLibs,
+    Test / javaOptions ++= Dependencies.sparkJvmOptions
   )
 
 lazy val adaWeb = (project in file("ada-web"))
@@ -292,6 +303,9 @@ lazy val adaWeb = (project in file("ada-web"))
     // to the process-environment map on JDK 17+). For dev `sbt adaWeb/run` also pass it via
     // SBT_OPTS/.jvmopts; production start scripts should include it (e.g. -J--add-opens=...).
     javaOptions += "--add-opens=java.base/java.util=ALL-UNNAMED",
+    javaOptions ++= Dependencies.sparkJvmOptions,
+    // the start script of `stage` / `dist` (conf/application.ini)
+    Universal / javaOptions ++= (Dependencies.sparkJvmOptions :+ "--add-opens=java.base/java.util=ALL-UNNAMED").distinct.map("-J" + _),
     dependencyOverrides ++= akkaLibs ++ jacksonLibs ++ playJsonLibs ++ akkaHttpLibs ++ playWsLibs ++ playLibs
   )
 
@@ -301,7 +315,7 @@ fork in Test := true
 core / Test / fork := true
 core / Test / javaOptions += "--add-opens=java.base/java.util=ALL-UNNAMED"
 
-  // Global Netty version alignment (security: the latest 4.1 release, see Dependencies.Versions.netty)
+  // Global Netty version alignment (the latest 4.2 release, see Dependencies.Versions.netty)
   ThisBuild / dependencyOverrides ++= nettyLibs
 
   // Global Logback version alignment (security: CVE-2023-6378/6481, CVE-2024-12798/12801 fixed in 1.5.13+)

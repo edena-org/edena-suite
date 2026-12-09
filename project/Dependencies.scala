@@ -14,14 +14,14 @@ object Dependencies {
     val googleGuice = "6.0.0"
     val guiceAssistedinject = "6.0.0"
 
-    // JSON — 2.18.x is what Spark 4.0 is built against (it needs >= 2.18); one version suite-wide since
-    // ada-server/ada-web put Spark, Play, Akka and elastic4s on a single classpath
-    val jackson = "2.18.11"
+    // JSON — 2.21.x is what Spark 4.3 is built against (2.21.2; jackson-module-scala needs a databind of its own minor
+    // version), the latest patch; one version suite-wide since ada-server/ada-web put Spark, Play, Akka and elastic4s on
+    // a single classpath. jackson-annotations has no patch versions since 2.20 ("2.21").
+    val jackson = "2.21.9"
+    val jacksonAnnotations = "2.21"
 
-    // Netty (transitive via Spark) — the latest 4.1 release. 4.1.127 was affected by the advisories fixed in 4.1.129-4.1.137,
-    // e.g. CVE-2025-67735 (CRLF injection), CVE-2026-42585 (HTTP request smuggling), CVE-2026-45674 (DNS cache poisoning).
-    // Spark 4.0 stays on the 4.1 line (4.2 from Spark 4.1).
-    val netty = "4.1.140.Final"
+    // Netty (transitive via Spark) — the latest 4.2 release (Spark 4.3 is built against 4.2.13).
+    val netty = "4.2.22.Final"
 
     // Logback — pinned to fix CVE-2023-6378/6481 (receiver DoS) and CVE-2024-12798/12801 (fixed in 1.5.13+).
     // 1.6.4 is the version Play 2.9.12's play-logback brings (1.5.34 downgraded it). Needs slf4j 2.0.x.
@@ -35,7 +35,8 @@ object Dependencies {
     // commons-io — pinned to fix CVE-2024-47554 (uncontrolled resource consumption, fixed in 2.14.0). core/build.sbt
     // declared a misleading 2.6 that actually resolved to 2.6 in core/ml-spark (vulnerable) and 2.16.1 elsewhere.
     // Only IOUtils.toInputStream(CharSequence, String) is used (ml-dl4j) — stable across all 2.x, no API break.
-    val commonsIo = "2.18.0"
+    // 2.22.0: the version Spark 4.3 brings (a lower pin would downgrade it).
+    val commonsIo = "2.22.0"
 
     // ES
     // 9.1.1: the last elastic4s on Jackson 2 (9.3+ are on Jackson 3; there's no 9.2). Only its core and Java client
@@ -55,9 +56,10 @@ object Dependencies {
     val akkaHttp = "10.2.10" // compatible with Akka 2.6.21
 
     // SPARK
-    // 4.0.x: official JDK 17/21 support; stays on Netty 4.1 and Jackson 2.18 (4.1+ moves to Netty 4.2 / Jackson 2.21,
-    // which Play 2.9 / Akka HTTP / AHC are not built for). Requires Scala >= 2.13.16 (Play 2.9.12: 2.13.18).
-    val spark = "4.0.4"
+    // 4.3.0: the first Spark that runs on JDK 27 (spark-unsafe without jdk.internal.ref.Cleaner), and with Hadoop 3.5.0
+    // also on JDK 24+ (Hadoop 3.4.1's login called Subject.getSubject, which always throws there). Brings Netty 4.2 and
+    // Jackson 2.21. Requires Scala 2.13.18 and JDK 17+.
+    val spark = "4.3.0"
     val bnd = "0.7.3"
 
     // IGNITE
@@ -91,4 +93,34 @@ object Dependencies {
     // GraalVM
     val graalvm = "24.2.0"   // JDK 17
   }
+
+  // The JVM options a process running Spark needs: Spark 4.3's own list (spark-launcher's JavaModuleOptions) without
+  // -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE, which turns off Netty's TLS host name
+  // verification in the whole JVM (only Spark's own TLS, spark.ssl.*, could need it). IgnoreUnrecognizedVMOptions lets
+  // Java 17 to 22 start with --sun-misc-unsafe-memory-access, an option of Java 23+. The build applies them to the
+  // forked tests and runs and to ada-web's start script; `sbt adaWeb/run` (Play's dev mode runs in sbt's JVM) needs
+  // them in SBT_OPTS.
+  val sparkJvmOptions = Seq(
+    "-XX:+IgnoreUnrecognizedVMOptions",
+    "--add-modules=jdk.incubator.vector",
+    "--add-opens=java.base/java.io=ALL-UNNAMED",
+    "--add-opens=java.base/java.lang=ALL-UNNAMED",
+    "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED",
+    "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
+    "--add-opens=java.base/java.net=ALL-UNNAMED",
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
+    "--add-opens=java.base/java.util=ALL-UNNAMED",
+    "--add-opens=java.base/java.util.concurrent=ALL-UNNAMED",
+    "--add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED",
+    "--add-opens=java.base/jdk.internal.ref=ALL-UNNAMED",
+    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",
+    "--add-opens=java.base/sun.nio.cs=ALL-UNNAMED",
+    "--add-opens=java.base/sun.security.action=ALL-UNNAMED",
+    "--add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+    "--add-opens=java.security.jgss/sun.security.krb5=ALL-UNNAMED",
+    "--enable-native-access=ALL-UNNAMED",
+    "--sun-misc-unsafe-memory-access=allow",
+    "-Dio.netty.allocator.type=pooled",
+    "-Dio.netty.tryReflectionSetAccessible=true"
+  )
 }

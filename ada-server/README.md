@@ -13,7 +13,7 @@ The project serves as a server part of Ada Discovery Analytics platform providin
 
 #### Installation
 
-If you want to use *Ada Server* in your own project all you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or 21**. To pull the library add the following dependency to *build.sbt*
+If you want to use *Ada Server* in your own project all you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or later** (tested with 17, 21, 25 and 27). To pull the library add the following dependency to *build.sbt*
 
 ```
 "org.edena" %% "ada-server" % "1.3.0"

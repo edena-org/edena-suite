@@ -4,7 +4,7 @@ This is a convenient repo-like access layer for Mongo based on [Reactive Mongo](
 
 #### Installation
 
-All you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or 21**. To pull the library add the following dependency to *build.sbt*
+All you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or later** (tested with 17, 21, 25 and 27). To pull the library add the following dependency to *build.sbt*
 
 ```
 "org.edena" %% "edena-store-mongo" % "1.3.0"

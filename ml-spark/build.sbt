@@ -11,10 +11,13 @@ resolvers ++= Seq(
   Resolver.mavenLocal
 )
 
+// jts-core (1.2 MB) backs only Spark 4.3's geometry types and ST_* functions, which edena doesn't use
+val sparkExclusions = Seq(ExclusionRule("org.locationtech.jts", "jts-core"))
+
 libraryDependencies ++= Seq(
-  "org.apache.spark" %% "spark-core" % Versions.spark,
-  "org.apache.spark" %% "spark-sql" % Versions.spark,
-  "org.apache.spark" %% "spark-mllib" % Versions.spark,
+  "org.apache.spark" %% "spark-core" % Versions.spark excludeAll (sparkExclusions: _*),
+  "org.apache.spark" %% "spark-sql" % Versions.spark excludeAll (sparkExclusions: _*),
+  "org.apache.spark" %% "spark-mllib" % Versions.spark excludeAll (sparkExclusions: _*),
 
   "com.bnd-lib" %% "bnd-network" % Versions.bnd,
 //  "com.bnd-lib" %% "bnd-network-guice" % Versions.bnd,

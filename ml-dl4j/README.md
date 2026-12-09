@@ -8,7 +8,7 @@ This is a wrapper of [Deeplearning4J library](https://deeplearning4j.org) design
 
 #### Installation
 
-All you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or 21**. To pull the library add the following dependency to *build.sbt*
+All you need is **Scala 2.13** (2.13.18 or later) and **Java 17 or later** (tested with 17, 21, 25 and 27). To pull the library add the following dependency to *build.sbt*
 
 ```
 "org.edena" %% "edena-dl4j" % "1.3.0"

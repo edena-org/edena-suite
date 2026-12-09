@@ -8,7 +8,7 @@ Edena Suite is a comprehensive data discovery and analytics platform built with 
 - **Scala**: 2.13.18
 - **SBT**: 1.9.6
 - **Akka**: 2.6.21 (unified across all modules)
-- **Jackson**: 2.18.11 (unified JSON processing)
+- **Jackson**: 2.21.9 (unified JSON processing)
 - **Play JSON**: 2.10.8 (unified Play JSON)
 
 ## Module Structure
@@ -25,13 +25,13 @@ Foundation utilities (reflection, akka, locking), calculators, repository interf
 
 ### - json
 JSON processing utilities
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - **Play JSON**: 2.10.8
 - Depends on: core
 
 ### - store-json
 Unified JSON storage abstraction
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - **Play JSON**: 2.10.8
 - Depends on: json
 
@@ -53,7 +53,7 @@ Elasticsearch integration
 ### - elastic-json
 Elasticsearch JSON storage implementation
 - **Elastic4S**: 9.1.1
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - Depends on: store-json, elastic
 
 ### - ignite
@@ -75,7 +75,7 @@ GraalVM-based JavaScript and Python script execution
 
 ### - ml-spark
 Apache Spark ML integration and extensions
-- **Apache Spark**: 4.0.4 (core, sql, mllib)
+- **Apache Spark**: 4.3.0 (core, sql, mllib)
 - **Breeze**: 2.1.0
 - **Tablesaw**: 0.36.0
 - Depends on: core
@@ -83,7 +83,7 @@ Apache Spark ML integration and extensions
 ### - ml-dl4j
 Deep learning with DL4J
 - **Akka**: 2.6.21
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - Depends on: core
 
 ### Web & Communication Modules
@@ -92,13 +92,13 @@ Deep learning with DL4J
 Web service client utilities
 - **Akka HTTP**: 10.2.10
 - **Play WS**: 2.2.18
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - Depends on: core
 
 ### - play
 Play Framework extensions
 - **Play Framework**: 2.9.12
-- **Jackson**: 2.18.11
+- **Jackson**: 2.21.9
 - **Play JSON**: 2.10.8
 - Depends on: json
 
@@ -181,7 +181,7 @@ Play Framework web application (main UI)
 
 The modules are on Maven Central, e.g. `libraryDependencies += "org.edena" %% "ada-web" % "1.3.0"`.
 
-- **Scala 2.13.18** or later and **Java 17 or 21** (Spark 4.0 doesn't run on Java 24 or later, see the changelog's 1.3.0). Processes running Spark (e.g. Ada) need Spark's `--add-opens` JVM options (see the [changelog](CHANGELOG.md)).
+- **Scala 2.13.18** or later and **Java 17 or later** (tested with 17, 21, 25 and 27). Processes running Spark (e.g. Ada) need Spark's JVM options: `sparkJvmOptions` in `project/Dependencies.scala`, see the [changelog](CHANGELOG.md)'s 1.3.0.
 - **Copy these version schemes** into your build: Spark 4 and Play 2.9 depend on incompatible versions of these libraries, and sbt refuses to resolve them together (an eviction error). A library's build can't publish them.
   ```scala
   ThisBuild / libraryDependencySchemes ++= Seq(
@@ -191,7 +191,7 @@ The modules are on Maven Central, e.g. `libraryDependencies += "org.edena" %% "a
   )
   ```
 - **`edena-kafka`** needs the Confluent repository: `resolvers += "Confluent" at "https://packages.confluent.io/maven/"`.
-- **Pinned versions**: from 1.3.0, the published modules bring the versions Edena is built and tested with (Jackson 2.18, Netty 4.1.140, Logback 1.6.4). sbt takes the highest version requested, so a library of yours that asks for a higher one (e.g. Jackson 2.19+) wins: pin it back with `dependencyOverrides`. With 1.2.0, copy the `jacksonLibs` and `nettyLibs` overrides of Edena's `build.sbt`, otherwise you get Jackson 2.14 or 2.21 and Netty 4.1.118.
+- **Pinned versions**: from 1.3.0, the published modules bring the versions Edena is built and tested with (Jackson 2.21, Netty 4.2.22, Logback 1.6.4). sbt takes the highest version requested, so a library of yours that asks for a higher one (e.g. Jackson 2.22+) wins: pin it back with `dependencyOverrides`. With 1.2.0 (Spark 4.0.4), pin Jackson 2.18.11 and Netty 4.1.140 with `dependencyOverrides` (the modules of the `jacksonLibs` and `nettyLibs` lists in Edena's `build.sbt`, at these versions: not the current ones, Jackson 2.21 and Netty 4.2, which Spark 4.0 isn't built for), otherwise you get Jackson 2.14 or 2.21 and Netty 4.1.118.
 
 ## Development
 
