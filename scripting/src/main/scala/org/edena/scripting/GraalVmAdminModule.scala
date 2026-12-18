@@ -45,7 +45,10 @@ final class GraalVmAdminModule extends ScalaModule with JsAdminPoolHelper {
         allowHostAccess = HostAccess.NONE,
         // seems like it's not needed
         enginePerContext = false,
-        description = Some("admin - full access")
+        description = Some("admin - full access"),
+        // what allowAllAccess(true) below gave before these were set explicitly
+        allowHostClassLookup = true,
+        allowCreateThread = true
       ),
       extendEngine = Some { (eb: Engine#Builder) =>
         eb.option("python.IsolateNativeModules", "true")

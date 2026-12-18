@@ -198,6 +198,9 @@ The project follows a clear dependency hierarchy:
 - **Async Support**: JavaScript async/await functionality
 - **Configuration**: `graalvm.js.pool_size` and `graalvm.js.reset_after_each_use`
 - **Testing**: Comprehensive test coverage for concurrent execution and variable cleanup
+- **Bounds and outcomes**: `eval` / `evalJson` return a `ScriptOutcome` (value, script error with its location, timed out, cancelled, ended by a host function, host error, failed); `EvalOptions` sets an eval's time limit and its `ScriptRun`, which cancels it from another thread or ends it from a host function. Stopping closes the eval's context (a guest can't catch it), from a thread of its own: closing a GraalPy context from inside a host call that then returns threw `IllegalMonitorStateException` (closing and then throwing works). GraalPy 24.2 doesn't enforce statement limits: bound Python scripts by the time limit. A pooled context that was stopped is replaced.
+- **Akka only in the Guice wiring**: the pools (`GraalScriptPools.js` / `.python`) don't use Akka; `GraalPoolFactories` closes the Guice pools on `CoordinatedShutdown`. `close()` cancels the running evals, waits (bounded) for their contexts to close, then closes the idle contexts (in parallel, at most 5 s: a GraalPy context's close can wait forever after a refused thread start or some native imports; the engines are then left too) and engines without `cancelIfExecuting` (a cancelling close of the engines once crashed GraalPy's C-API finalizer at JVM exit).
+- **Sandbox**: host class lookup and thread creation are set explicitly per context from `GraalPoolConfig` (a `null` lookup predicate, as the default: JS has no `Java` global), so `allowAllAccess(true)` in `extendContextBuilder` doesn't turn them on; the Python admin pool sets both flags.
 
 ### Security
 - **Deadbolt**: Role-based access control

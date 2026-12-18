@@ -3,6 +3,8 @@ package org.edena.scripting
 import org.graalvm.polyglot.HostAccess
 import org.graalvm.polyglot.io.IOAccess
 
+import scala.concurrent.duration.FiniteDuration
+
 /**
  * Configuration for GraalVM script execution pools.
  *
@@ -29,6 +31,17 @@ import org.graalvm.polyglot.io.IOAccess
  *   pools of a language via `graalvm.<js|python>.fresh_context_per_use`; a single call can ask for
  *   the same with `isolated = true`. See [[GraalScriptPool]] for what pooled mode does and does
  *   not isolate.
+ * @param evalTimeout
+ *   The time limit of an eval (from its start in a context), unless the eval sets its own
+ *   ([[EvalOptions.timeout]]). An eval running out of it is stopped by closing its context (its
+ *   outcome is [[ScriptOutcome.TimedOut]]). None (the default): no limit. Can be set for all pools of
+ *   a language via `graalvm.<js|python>.eval_timeout`.
+ * @param allowHostClassLookup
+ *   Whether scripts may look up host (Java) classes by name. Set explicitly on the context, so an
+ *   `allowAllAccess(true)` in `extendContextBuilder` doesn't turn it on. Default false.
+ * @param allowCreateThread
+ *   Whether scripts may create threads (e.g. Python's `threading`). Set explicitly, as
+ *   `allowHostClassLookup`. Default false.
  */
 case class GraalPoolConfig(
   poolSize: Option[Int] = None,
@@ -37,5 +50,8 @@ case class GraalPoolConfig(
   allowHostAccess: HostAccess = HostAccess.NONE,
   enginePerContext: Boolean = false,
   description: Option[String] = None,
-  freshContextPerUse: Boolean = false
+  freshContextPerUse: Boolean = false,
+  evalTimeout: Option[FiniteDuration] = None,
+  allowHostClassLookup: Boolean = false,
+  allowCreateThread: Boolean = false
 )

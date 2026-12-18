@@ -204,4 +204,15 @@ class GraalPyAdminPoolTest
     result.isRight should be(true)
     result.right.get should include("value1 and 2")
   }
+
+  // the sandbox flags the admin pool sets explicitly must give what allowAllAccess(true) gave before
+  it should "allow host class lookup and threads" in {
+    graalPyPool.evalToString("import java\nstr(java.type('java.lang.String'))") match {
+      case Right(value) => value should include("java.lang.String")
+      case Left(error)  => fail(s"Host class lookup should be allowed: $error")
+    }
+    graalPyPool.evalToString(
+      "import threading\nt = threading.Thread(target=lambda: None)\nt.start()\nt.join()\n'started'"
+    ) shouldBe Right("started")
+  }
 }

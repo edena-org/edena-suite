@@ -1,67 +1,21 @@
 package org.edena.scripting
 
-import akka.actor.CoordinatedShutdown
-import com.typesafe.config.Config
-import org.edena.core.util.ConfigImplicits.ConfigExt
 import org.graalvm.polyglot._
 
-import javax.inject._
-import scala.concurrent.ExecutionContext
 import scala.jdk.CollectionConverters.CollectionHasAsScala
-
-final private class GraalPyPoolFactoryImpl @Inject() (
-  appConfig: Config,
-  coordinatedShutdown: CoordinatedShutdown
-)(
-  implicit ec: ExecutionContext
-) extends GraalPoolFactory {
-
-  override def apply(
-    config: GraalPoolConfig,
-    extendEngine: Option[Engine#Builder => Unit],
-    extendContextBuilder: Option[(Context#Builder, Int) => Unit],
-    extendContext: Option[Context => Unit]
-  ): GraalScriptPool = {
-    val configFinal = config.copy(
-      poolSize = config.poolSize.orElse(
-        appConfig.optionalInt("graalvm.python.pool_size")
-      ),
-      resetAfterEachUse = config.resetAfterEachUse.orElse(
-        appConfig.optionalBoolean("graalvm.python.reset_after_each_use")
-      ),
-      freshContextPerUse = config.freshContextPerUse ||
-        appConfig.optionalBoolean("graalvm.python.fresh_context_per_use").getOrElse(false)
-    )
-
-    val useNewReset = appConfig.optionalBoolean("graalvm.python.use_new_reset").getOrElse(true)
-
-    new GraalPyPool(
-      configFinal,
-      extendEngine,
-      extendContextBuilder,
-      extendContext,
-      coordinatedShutdown,
-      useNewReset
-    )
-  }
-}
 
 final private class GraalPyPool(
   config: GraalPoolConfig,
   extendEngine: Option[Engine#Builder => Unit],
   extendContextBuilder: Option[(Context#Builder, Int) => Unit],
   extendContext: Option[Context => Unit],
-  coordinatedShutdown: CoordinatedShutdown,
   useNewReset: Boolean
-)(
-  implicit ec: ExecutionContext
 ) extends GraalScriptPoolImpl(
       language = "python",
       config,
       extendEngine,
       extendContextBuilder,
-      extendContext,
-      coordinatedShutdown
+      extendContext
     ) {
 
   // warm modules
@@ -177,6 +131,40 @@ final private class GraalPyPool(
     tempVarName: String
   ): String =
     s"$varName = json.loads($tempVarName)"
+
+  /**
+   * GraalPy (24.2) reports no source location for its errors: take it from the exception itself,
+   * a SyntaxError's `lineno` / `offset` or the traceback's innermost frame in the eval's code.
+   */
+  override protected def errorLocation(pe: PolyglotException, prepared: PreparedEval): Option[ScriptLocation] = {
+    val exception = pe.getGuestObject
+    def member(v: Value, name: String): Option[Value] =
+      if (v != null && v.hasMember(name)) Option(v.getMember(name)).filterNot(_.isNull) else None
+    def int(v: Value, name: String): Option[Int] = member(v, name).filter(_.fitsInInt).map(_.asInt)
+
+    val syntaxErrorLocation =
+      for {
+        _ <- member(exception, "msg") // a SyntaxError
+        line <- int(exception, "lineno")
+        location <- userLocation(prepared, line, int(exception, "offset"))
+      } yield location
+
+    syntaxErrorLocation.orElse {
+      // the traceback's frames from the outermost (the eval's code); keep the innermost in its file
+      val frames = Iterator
+        .iterate(member(exception, "__traceback__"))(_.flatMap(member(_, "tb_next")))
+        .takeWhile(_.isDefined)
+        .flatten
+        .toSeq
+      def fileName(tb: Value) =
+        member(tb, "tb_frame").flatMap(member(_, "f_code")).flatMap(member(_, "co_filename")).map(_.toString)
+
+      frames.headOption.flatMap { first =>
+        val evalFile = fileName(first)
+        frames.filter(fileName(_) == evalFile).lastOption.flatMap(int(_, "tb_lineno"))
+      }.flatMap(userLocation(prepared, _, None))
+    }
+  }
 
 //  // needed for IsolateNativeModules = true / native access but doesn't quite work
 //  override protected def createContextBuilder(): Context#Builder =

@@ -1,17 +1,13 @@
 package org.edena.scripting
 
-import akka.Done
-import akka.actor.CoordinatedShutdown
 import org.edena.core.util.LoggingSupport
+import org.edena.scripting.ScriptOutcome._
 import org.graalvm.polyglot._
-import org.graalvm.polyglot.io.IOAccess
 import play.api.libs.json.{JsArray, JsObject, JsValue, Json}
 
 import java.io.PrintStream
-import java.util.UUID
-import java.util.concurrent.{ConcurrentHashMap, LinkedBlockingQueue}
-import scala.collection.convert.ImplicitConversions.`iterable AsScalaIterable`
-import scala.concurrent.{ExecutionContext, Future}
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.{ConcurrentHashMap, LinkedBlockingQueue, ScheduledThreadPoolExecutor, ThreadFactory, TimeUnit}
 import scala.util.{Random, Try}
 import scala.util.control.NonFatal
 import scala.jdk.CollectionConverters._
@@ -31,8 +27,38 @@ import scala.jdk.CollectionConverters._
  *    (same engine and options as the pooled contexts), so nothing can carry over. Use it for untrusted
  *    input, per call via `isolated = true` or for a whole pool via [[GraalPoolConfig.freshContextPerUse]].
  *    It costs a context creation per eval (see the scripting tests for measured numbers).
+ *
+ * BOUNDS: an eval can have a time limit ([[GraalPoolConfig.evalTimeout]], [[EvalOptions.timeout]]);
+ * one that runs out of it is stopped by closing its context (a pooled context is then replaced).
+ * `ResourceLimits` (via `extendContextBuilder`) are reset at every eval; GraalPy 24.2 doesn't honour
+ * statement limits (a Python loop runs on past them): bound Python scripts by the time limit.
+ *
+ * LIFECYCLE: [[close]] cancels the running evals and closes the contexts and engines; the pool
+ * registers no shutdown hook itself (the Guice factories do, with Akka's CoordinatedShutdown).
  */
-trait GraalScriptPool {
+trait GraalScriptPool extends AutoCloseable {
+
+  /**
+   * Evaluates the code and returns how it ended: its result as a string, or why there is none
+   * ([[ScriptOutcome]]: a script error with its location, a time limit, a cancellation, an end
+   * asked by a host function, a host function's or the pool's failure). Never throws.
+   *
+   * Bindings are put into the context's global scope; a [[org.graalvm.polyglot.proxy.ProxyExecutable]]
+   * binding is a host function the script can call (also in a deny-all context), and it can end the
+   * eval with [[ScriptRun.end]] of the run given in `options`.
+   */
+  def eval(
+    code: String,
+    bindings: Map[String, Any] = Map.empty,
+    options: EvalOptions = EvalOptions()
+  ): ScriptOutcome[String]
+
+  /** [[eval]] of code whose result is a JSON string, parsed (a script error if it isn't JSON). */
+  def evalJson(
+    code: String,
+    bindings: Map[String, Any] = Map.empty,
+    options: EvalOptions = EvalOptions()
+  ): ScriptOutcome[JsValue]
 
   /**
    * Evaluates the given script code and returns the result as a string.
@@ -42,7 +68,8 @@ trait GraalScriptPool {
    * @param bindings
    *   Optional map of variable name-value pairs to bind in the script context
    * @return
-   *   Either an error message (Left) or the string result of script execution (Right)
+   *   Either an error message (Left) or the string result of script execution (Right); see
+   *   [[eval]] for an outcome that tells the kinds of failure apart. Throws if no context can be had.
    */
   def evalToString(
     code: String,
@@ -130,9 +157,13 @@ trait GraalScriptPool {
   def scheduleContextsRecycle(): Unit
 
   /**
-   * Close all contexts and the underlying engine; pool is no longer usable after this.
+   * Close the pool: cancel the running evals (their outcome is [[ScriptOutcome.Cancelled]]), close
+   * all contexts and the engines. An eval after it fails at once. Idempotent.
    */
   def close(): Unit
+
+  /** Whether [[close]] was called. */
+  def isClosed: Boolean
 }
 
 abstract class GraalScriptPoolImpl(
@@ -140,14 +171,17 @@ abstract class GraalScriptPoolImpl(
   config: GraalPoolConfig,
   extendEngine: Option[Engine#Builder => Unit],
   extendContextBuilder: Option[(Context#Builder, Int) => Unit],
-  extendContext: Option[Context => Unit],
-  coordinatedShutdown: CoordinatedShutdown
-)(
-  implicit val ec: ExecutionContext
+  extendContext: Option[Context => Unit]
 ) extends GraalScriptPool
     with LoggingSupport {
 
   import config._
+  import GraalScriptPoolImpl._
+
+  private val closed = new AtomicBoolean(false)
+
+  // the runs of the evals in progress, cancelled by close()
+  private val activeRuns = java.util.Collections.newSetFromMap(new ConcurrentHashMap[ScriptRun, java.lang.Boolean]())
 
   private val DefaultPoolSize = math.max(1, Runtime.getRuntime.availableProcessors() / 2)
 
@@ -286,8 +320,10 @@ abstract class GraalScriptPoolImpl(
       .engine(engine)
       .allowIO(allowIO)
       .allowHostAccess(allowHostAccess)
-      //        .allowHostClassLookup((_: String) => false)
-      //        .allowCreateThread(false)
+      // set explicitly, so an allowAllAccess(true) in extendContextBuilder doesn't turn them on
+      // (null denies every class, like the default: JS has no `Java` global then)
+      .allowHostClassLookup(if (allowHostClassLookup) AnyHostClass else null)
+      .allowCreateThread(allowCreateThread)
       .allowExperimentalOptions(true)
 
     outOs.foreach(outOs => builder.out(new PrintStream(outOs, true, "UTF-8")))
@@ -324,38 +360,70 @@ abstract class GraalScriptPoolImpl(
    *    for this call and closed afterwards; the slot is still borrowed so concurrency stays bounded
    *    by the pool size, and its pooled context is not touched. */
   protected def withContext[A](
-    isolated: Boolean = false,
-    injectedNames: Set[String] = Set.empty
+    isolated: Boolean,
+    injectedNames: Set[String],
+    run: ScriptRun
   )(
     f: Context => A
   ): A = {
-    val taken = pool.poll(ContextAcquireTimeoutMins, java.util.concurrent.TimeUnit.MINUTES)
-    if (taken == null)
-      throw new IllegalStateException(
-        s"No script context became available within $ContextAcquireTimeoutMins min — " +
-          "pool exhausted or a previous eval is wedged."
-      )
-    val (borrowed, createInfo) = taken
+    val (borrowed, createInfo) = borrow()
     val ctx = if (tainted.contains(borrowed)) replaceTainted(borrowed, createInfo) else borrowed
 
     if (isolated || freshContextPerUse)
       runOnFreshContext(ctx, createInfo, f)
     else
-      runOnPooledContext(ctx, createInfo, injectedNames, f)
+      runOnPooledContext(ctx, createInfo, injectedNames, run, f)
+  }
+
+  /** Take a free context: bounded, and failing at once when the pool is (or gets) closed. */
+  private def borrow(): (Context, ContextCreateInfo) = {
+    val deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(ContextAcquireTimeoutMins)
+    var taken: (Context, ContextCreateInfo) = null
+    while (taken == null) {
+      checkOpen()
+      val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+      if (remainingMs <= 0)
+        throw new IllegalStateException(
+          s"No script context became available within $ContextAcquireTimeoutMins min — " +
+            "pool exhausted or a previous eval is wedged."
+        )
+      taken = pool.poll(math.min(remainingMs, 1000L), TimeUnit.MILLISECONDS)
+    }
+    if (closed.get()) {
+      giveBack(taken._1, taken._2)
+      checkOpen()
+    }
+    taken
+  }
+
+  private def checkOpen(): Unit =
+    if (closed.get())
+      throw new IllegalStateException(s"The script pool (language $language${description.map(d => s", $d").getOrElse("")}) is closed.")
+
+  /** Put a context back into the pool, or close it if the pool is closed. */
+  private def giveBack(ctx: Context, createInfo: ContextCreateInfo): Unit = {
+    pool.put((ctx, createInfo))
+    if (closed.get()) drainAndClose(waitMs = 0L) // close() may have drained the pool before this put
   }
 
   private def runOnPooledContext[A](
     ctx: Context,
     createInfo: ContextCreateInfo,
     injectedNames: Set[String],
+    run: ScriptRun,
     f: Context => A
   ): A = {
     extendContext.foreach(_(ctx))
 
     try f(ctx)
     finally {
+      // a stopped eval's context is closed: it's replaced, not cleaned
+      val stopped = run.closedItsContext
+      if (stopped)
+        logger.info(s"Replacing the script context (language $language) of a stopped eval.")
+
       val cleaned =
-        try {
+        !stopped && (try {
           if (failCleanupForTesting) throw new IllegalStateException("cleanup failure injected for testing")
           removeInjected(ctx, injectedNames)
           if (resetAfterEachUse.getOrElse(true)) resetContext(ctx)
@@ -365,15 +433,17 @@ abstract class GraalScriptPoolImpl(
             cleanupFailures.incrementAndGet()
             logger.warn("Error cleaning up script context after use, replacing it", ex)
             false
-        }
+        })
 
-      if (cleaned)
+      if (closed.get())
+        closeInBackground(ctx)
+      else if (cleaned)
         returnOrLazilyRecycle(ctx, createInfo)
       else
         createReplacementBounded(createInfo) match {
           case Some(newCtx) =>
-            cleanupReplacements.incrementAndGet()
-            pool.put((newCtx, createInfo)) // pool whole again first ...
+            if (!stopped) cleanupReplacements.incrementAndGet()
+            giveBack(newCtx, createInfo) // pool whole again first ...
             closeInBackground(ctx) // ... then drop the dirty one
           case None =>
             taintedReturns.incrementAndGet()
@@ -385,7 +455,7 @@ abstract class GraalScriptPoolImpl(
             try removeInjected(ctx, injectedNames)
             catch { case e: Throwable => logger.warn(s"Removing injected bindings from a tainted context failed: ${e.getMessage}") }
             tainted.add(ctx)
-            pool.put((ctx, createInfo))
+            giveBack(ctx, createInfo)
         }
     }
   }
@@ -430,7 +500,7 @@ abstract class GraalScriptPoolImpl(
         logger.info("Replaced a tainted script context.")
         newCtx
       case None =>
-        pool.put((ctx, createInfo))
+        giveBack(ctx, createInfo)
         throw new IllegalStateException(
           s"The script context (language $language) is tainted — its cleanup failed and no replacement " +
             "could be created — so it will not run this eval. Retry later."
@@ -479,19 +549,21 @@ abstract class GraalScriptPoolImpl(
   private[scripting] def pendingRecyclesCount: Int = pendingContextRecycles.get()
 
   private def returnOrLazilyRecycle(ctx: Context, createInfo: ContextCreateInfo): Unit =
-    if (pendingContextRecycles.getAndDecrement() > 0) {
+    if (closed.get())
+      giveBack(ctx, createInfo)
+    else if (pendingContextRecycles.getAndDecrement() > 0) {
       createReplacementBounded(createInfo) match {
         case Some(newCtx) =>
-          pool.put((newCtx, createInfo))
+          giveBack(newCtx, createInfo)
           closeBounded(ctx) // old context closed only AFTER the pool is whole again
           logger.info(s"Lazy context recycle: swapped one context (${pendingContextRecycles.get()} pending).")
         case None =>
           // best-effort: keep the old context, drop this attempt (next schedule retries)
           logger.warn("Lazy context recycle: replacement creation failed/timed out — keeping the old context.")
-          pool.put((ctx, createInfo))
+          giveBack(ctx, createInfo)
       }
     } else
-      pool.put((ctx, createInfo))
+      giveBack(ctx, createInfo)
 
   /** Create + warm up a replacement context on a daemon thread, waiting a bounded time. On
    *  timeout the creation is abandoned (daemon thread; a late-completing context is closed by
@@ -565,27 +637,15 @@ abstract class GraalScriptPoolImpl(
     code: String,
     bindings: Map[String, Any],
     isolated: Boolean
-  ): Either[String, String] = {
-    val prepared = prepare(code, bindings)
-    withContext(isolated, prepared.injectedNames) { ctx =>
-      Try {
-        evalCore(prepared, ctx)
-      }.fold(
-        {
-          case pe: PolyglotException =>
-            val errorMsg = s"Script execution error (language $language): ${pe.getMessage}"
-            logger.error(errorMsg)
-            Left(errorMsg)
-          case t =>
-            val errorMsg =
-              s"Unexpected script execution error (language $language): ${t.getMessage}"
-            logger.error(errorMsg, t)
-            Left(errorMsg)
-        },
-        result => Right(result)
-      )
+  ): Either[String, String] =
+    evalOutcome(code, bindings, EvalOptions(isolated = isolated)) match {
+      case Succeeded(value)       => Right(value)
+      case e: ScriptError         => Left(s"Script execution error (language $language): ${e.message}")
+      case e: HostError           => Left(s"Script execution error (language $language): ${e.message}")
+      case e: LimitExceeded       => Left(s"Script execution error (language $language): ${e.message}")
+      case e: Failed              => Left(s"Unexpected script execution error (language $language): ${e.message}")
+      case e: Unsuccessful        => Left(s"Script execution ${e.message} (language $language)")
     }
-  }
 
   /** Evaluate script that returns JSON string; parse into JsValue. */
   def evalToJson(
@@ -606,6 +666,118 @@ abstract class GraalScriptPoolImpl(
       )
     }
 
+  override def eval(
+    code: String,
+    bindings: Map[String, Any],
+    options: EvalOptions
+  ): ScriptOutcome[String] =
+    try evalOutcome(code, bindings, options)
+    catch {
+      case NonFatal(e) => Failed(Option(e.getMessage).getOrElse(e.getClass.getName), Some(e))
+    }
+
+  override def evalJson(
+    code: String,
+    bindings: Map[String, Any],
+    options: EvalOptions
+  ): ScriptOutcome[JsValue] =
+    eval(code, bindings, options).flatMap { s =>
+      Try(Json.parse(s)).fold(
+        ex => ScriptError(s"JSON parsing error: ${ex.getMessage}"),
+        json => Succeeded(json)
+      )
+    }
+
+  /**
+   * Run an eval under its [[ScriptRun]] (the given one or a new one) and its time limit. Throws only
+   * if it can't get a context (pool closed or exhausted, no fresh context).
+   */
+  private def evalOutcome(
+    code: String,
+    bindings: Map[String, Any],
+    options: EvalOptions
+  ): ScriptOutcome[String] = {
+    checkOpen()
+    val run = options.run.getOrElse(new ScriptRun)
+    val timeout = options.timeout.orElse(evalTimeout)
+    val prepared = prepare(code, bindings)
+
+    withContext(options.isolated, prepared.injectedNames, run) { ctx =>
+      if (!run.start(ctx))
+        run.stopReason.getOrElse(Cancelled("cancelled before it started")) // cancelled while waiting
+      else {
+        activeRuns.add(run)
+        val watchdog = timeout.map(limit => Watchdog.schedule(() => run.timeOut(limit), limit.toMillis, TimeUnit.MILLISECONDS))
+        val (result, stopReason) =
+          try {
+            val result = Try {
+              ctx.resetLimits()
+              evalCore(prepared, ctx, run)
+            }
+            (result, run.finish())
+          } finally {
+            watchdog.foreach(_.cancel(false))
+            activeRuns.remove(run)
+          }
+
+        stopReason match {
+          case Some(reason) =>
+            // the context's close interrupts this thread: let it finish, then clear the interrupt
+            if (!run.awaitContextClosed(StoppedContextCloseTimeoutMs))
+              logger.warn(s"The stopped eval's context (language $language) didn't close within $StoppedContextCloseTimeoutMs ms.")
+            Thread.interrupted()
+            logger.info(s"Script execution (language $language) ${reason.message}.")
+            reason
+
+          case None =>
+            result.fold(
+              e => {
+                val outcome = toOutcome(e, prepared)
+                outcome match {
+                  case _: Failed | _: HostError => logger.error(s"Script execution (language $language) failed: ${outcome.message}", e)
+                  case _                        => logger.error(s"Script execution error (language $language): ${outcome.message}")
+                }
+                outcome
+              },
+              Succeeded(_)
+            )
+        }
+      }
+    }
+  }
+
+  private def toOutcome(e: Throwable, prepared: PreparedEval): Unsuccessful =
+    e match {
+      case pe: PolyglotException =>
+        if (pe.isResourceExhausted) LimitExceeded(pe.getMessage)
+        else if (pe.isHostException) HostError(pe.getMessage, pe.asHostException)
+        else if (pe.isCancelled || pe.isInterrupted) Cancelled(pe.getMessage)
+        else ScriptError(pe.getMessage, Try(errorLocation(pe, prepared)).toOption.flatten)
+
+      case other =>
+        Failed(Option(other.getMessage).getOrElse(other.getClass.getName), Some(other))
+    }
+
+  /**
+   * Where in the eval's code (as given, without the lines the pool puts before it) the error is: the
+   * innermost location in a source with the eval's code. Overridden for languages that report none.
+   */
+  protected def errorLocation(pe: PolyglotException, prepared: PreparedEval): Option[ScriptLocation] = {
+    val frames = pe.getPolyglotStackTrace.asScala.filter(_.isGuestFrame).flatMap(f => Option(f.getSourceLocation))
+    (Option(pe.getSourceLocation).toSeq ++ frames)
+      .find { section =>
+        val chars = section.getSource.getCharacters
+        chars.length == prepared.code.length && chars.toString == prepared.code
+      }
+      .flatMap(section => userLocation(prepared, section.getStartLine, Some(section.getStartColumn)))
+  }
+
+  /** A line of the evaluated code as a location in the given code (None if in the added lines). */
+  protected final def userLocation(prepared: PreparedEval, line: Int, column: Option[Int]): Option[ScriptLocation] = {
+    val userLine = line - prepared.prefixLines
+    if (userLine >= 1) Some(ScriptLocation(userLine, column.filter(_ >= 1))) else None
+  }
+
   /**
    * An eval ready to run: the final code (JSON-parsing prefix lines + user code), the bindings to
    * inject, and every name the eval may leave in the context's bindings — the injected bindings,
@@ -614,7 +786,8 @@ abstract class GraalScriptPoolImpl(
   protected case class PreparedEval(
     code: String,
     bindings: Map[String, Any],
-    injectedNames: Set[String]
+    injectedNames: Set[String],
+    prefixLines: Int = 0
   )
 
   protected def prepare(
@@ -626,7 +799,8 @@ abstract class GraalScriptPoolImpl(
     PreparedEval(
       if (codePrefix.nonEmpty) codePrefix + "\n" + code else code,
       processedBindings,
-      processedBindings.keySet ++ parsedVariables ++ internalBindingNames
+      processedBindings.keySet ++ parsedVariables ++ internalBindingNames,
+      prefixLines = if (codePrefix.nonEmpty) codePrefix.count(_ == '\n') + 1 else 0
     )
   }
 
@@ -640,7 +814,8 @@ abstract class GraalScriptPoolImpl(
 
   protected def evalCore(
     prepared: PreparedEval,
-    ctx: Context
+    ctx: Context,
+    run: ScriptRun
   ): String = {
     putBindings(prepared, ctx)
     val v = ctx.eval(language, prepared.code)
@@ -705,17 +880,6 @@ abstract class GraalScriptPoolImpl(
       false
   }
 
-  // Clean shutdown
-  coordinatedShutdown.addTask(
-    CoordinatedShutdown.PhaseServiceUnbind,
-    s"${getClass.getSimpleName.toLowerCase}-shutdown"
-  ) { () =>
-    Future {
-      close()
-      Done
-    }
-  }
-
   override def description: Option[String] = config.description
 
   override def recreateAllContexts(): Unit = {
@@ -739,12 +903,12 @@ abstract class GraalScriptPoolImpl(
     contextsToRecreate.foreach { case (ctx, createInfo) =>
       createReplacementBounded(createInfo) match {
         case Some(newCtx) =>
-          pool.put((newCtx, createInfo))
+          giveBack(newCtx, createInfo)
           closeBounded(ctx)
           swapped += 1
         case None =>
           logger.warn("Context recreation: replacement creation failed/timed out — keeping the old context.")
-          pool.put((ctx, createInfo))
+          giveBack(ctx, createInfo)
       }
     }
 
@@ -752,15 +916,99 @@ abstract class GraalScriptPoolImpl(
     logger.info(s"Recreated $swapped of ${contextsToRecreate.size} contexts in ${elapsedMs} ms")
   }
 
-  override def close(): Unit = {
+  override def close(): Unit =
+    if (closed.compareAndSet(false, true)) {
+      val running = activeRuns.asScala.toSeq
+      running.foreach(_.cancel("the script pool was closed"))
+      val (closedContexts, abandonedContexts) = drainAndClose(ContextsCloseTimeoutMs)
+
+      // an engine closes only once none of its contexts executes (bounded: a wedged one is left)
+      val deadline = System.currentTimeMillis() + StoppedContextCloseTimeoutMs
+      running.foreach(run => run.awaitContextClosed(math.max(1L, deadline - System.currentTimeMillis())))
+
+      // an engine's close closes its contexts too: it would hang on the same context
+      if (abandonedContexts > 0)
+        logger.warn(s"Not closing the script engines (language $language): $abandonedContexts context(s) didn't close.")
+      else
+        engines.foreach { engine =>
+          val closer = new Thread(
+            () =>
+              // not cancelIfExecuting (as before): the running evals are cancelled by their runs above
+              try engine.close()
+              catch { case e: Throwable => logger.warn(s"Script engine close failed: ${e.getMessage}") },
+            "graal-engine-closer"
+          )
+          closer.setDaemon(true)
+          closer.start()
+          closer.join(EngineCloseTimeoutMs)
+          if (closer.isAlive) logger.warn(s"Script engine close did not finish within $EngineCloseTimeoutMs ms — abandoned on a daemon thread.")
+        }
+
+      logger.info(
+        s"Closed ${getClass.getSimpleName} ($language${description.map(d => s", $d").getOrElse("")}): " +
+          s"$closedContexts idle contexts closed${if (abandonedContexts > 0) s", $abandonedContexts not closed in time" else ""}, " +
+          s"${running.size} running evals cancelled."
+      )
+    }
+
+  override def isClosed: Boolean = closed.get()
+
+  /**
+   * Close the contexts in the pool, each on a daemon thread, waiting at most `waitMs` for all: a
+   * GraalPy context's close can wait forever (e.g. after a script's refused `threading.Thread` start,
+   * or a native module's import). Returns how many closed and how many didn't in time (left closing).
+   */
+  private def drainAndClose(waitMs: Long): (Int, Int) = {
+    val closers = scala.collection.mutable.ArrayBuffer[Thread]()
     var c = pool.poll()
     while (c != null) {
-      forget(c._1)
-      try c._1.close()
-      finally c = pool.poll()
+      val ctx = c._1
+      forget(ctx)
+      val closer = new Thread(
+        () =>
+          try ctx.close() // idle: nothing to cancel
+          catch { case e: Throwable => logger.warn(s"Script context close failed: ${e.getMessage}") },
+        "graal-context-closer"
+      )
+      closer.setDaemon(true)
+      closer.start()
+      closers += closer
+      c = pool.poll()
     }
-    try engines.foreach(_.close())
-    catch { case _: Throwable => () }
+
+    val deadline = System.currentTimeMillis() + waitMs
+    closers.foreach { closer =>
+      val remaining = deadline - System.currentTimeMillis()
+      if (remaining > 0) closer.join(remaining)
+    }
+    val abandoned = if (waitMs > 0) closers.count(_.isAlive) else 0
+    if (abandoned > 0)
+      logger.warn(s"$abandoned script context(s) (language $language) didn't close within $waitMs ms — abandoned on daemon threads.")
+    (closers.size - abandoned, abandoned)
+  }
+}
+
+private object GraalScriptPoolImpl {
+
+  private val AnyHostClass: java.util.function.Predicate[String] = (_: String) => true
+
+  private val EngineCloseTimeoutMs = 15000L
+
+  private val ContextsCloseTimeoutMs = 5000L
+
+  private val StoppedContextCloseTimeoutMs = 15000L
+
+  /** Stops the evals that run out of their time limit (one daemon thread for all pools). */
+  private lazy val Watchdog: ScheduledThreadPoolExecutor = {
+    val executor = new ScheduledThreadPoolExecutor(1, new ThreadFactory {
+      override def newThread(r: Runnable): Thread = {
+        val thread = new Thread(r, "graal-eval-watchdog")
+        thread.setDaemon(true)
+        thread
+      }
+    })
+    executor.setRemoveOnCancelPolicy(true)
+    executor
   }
 }
 

@@ -1,67 +1,21 @@
 package org.edena.scripting
 
-import akka.actor.CoordinatedShutdown
-import com.typesafe.config.Config
-import org.edena.core.util.ConfigImplicits.ConfigExt
 import org.graalvm.polyglot._
 import org.graalvm.polyglot.proxy.ProxyExecutable
-import play.api.libs.json.{JsArray, JsObject, JsValue, Json}
 
-import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import javax.inject.Inject
-import scala.concurrent.ExecutionContext
-import scala.jdk.CollectionConverters.CollectionHasAsScala
-
-final private class GraalJsPoolFactoryImpl @Inject() (
-  appConfig: Config,
-  coordinatedShutdown: CoordinatedShutdown
-)(
-  implicit ec: ExecutionContext
-) extends GraalPoolFactory {
-
-  override def apply(
-    config: GraalPoolConfig,
-    extendEngine: Option[Engine#Builder => Unit],
-    extendContextBuilder: Option[(Context#Builder, Int) => Unit],
-    extendContext: Option[Context => Unit]
-  ): GraalScriptPool = {
-    val configFinal = config.copy(
-      poolSize = config.poolSize.orElse(
-        appConfig.optionalInt("graalvm.js.pool_size")
-      ),
-      resetAfterEachUse = config.resetAfterEachUse.orElse(
-        appConfig.optionalBoolean("graalvm.js.reset_after_each_use")
-      ),
-      freshContextPerUse = config.freshContextPerUse ||
-        appConfig.optionalBoolean("graalvm.js.fresh_context_per_use").getOrElse(false)
-    )
-
-    new GraalJsPool(
-      configFinal,
-      extendEngine,
-      extendContextBuilder,
-      extendContext,
-      coordinatedShutdown
-    )
-  }
-}
+import java.util.concurrent.{CancellationException, CompletableFuture}
 
 final private class GraalJsPool(
   config: GraalPoolConfig,
   extendEngine: Option[Engine#Builder => Unit],
   extendContextBuilder: Option[(Context#Builder, Int) => Unit],
-  extendContext: Option[Context => Unit],
-  coordinatedShutdown: CoordinatedShutdown
-)(
-  implicit ec: ExecutionContext
+  extendContext: Option[Context => Unit]
 ) extends GraalScriptPoolImpl(
       language = "js",
       config,
       extendEngine,
       extendContextBuilder,
-      extendContext,
-      coordinatedShutdown
+      extendContext
     ) {
 
   // Implement abstract methods from GraalScriptPool
@@ -141,10 +95,11 @@ final private class GraalJsPool(
 
   override protected def evalCore(
     prepared: PreparedEval,
-    ctx: Context
+    ctx: Context,
+    run: ScriptRun
   ): String = {
     putBindings(prepared, ctx)
-    val v = evalJsIsolatedAwait(ctx, prepared.code)
+    val v = evalJsIsolatedAwait(ctx, prepared.code, run)
     if (v.isString) v.asString() else v.toString
   }
 
@@ -155,20 +110,24 @@ final private class GraalJsPool(
     s"const $varName = JSON.parse($tempVarName)"
 
   /**
-   * Run the code inside an async function (top-level `await` works, and declarations stay local to
-   * the call instead of becoming globals) and wait for the result. A failure is rethrown as the
+   * Run the code inside an async function (declarations stay local to the call instead of becoming
+   * globals) and wait for the result; a promise the code returns is awaited. `await` at the code's
+   * top level is a SyntaxError (eval'd code isn't async): wrap it in an async function and return its
+   * promise. A failure is rethrown as the
    * original guest error — the code is executed exactly ONCE (the previous fallback re-ran a failing
    * script at top level, doubling its side effects and turning its `const`/`let` into permanent
-   * globals of the pooled context).
+   * globals of the pooled context). A stopped run wakes the wait (a promise a host resolves from
+   * another thread may never settle once the context is closed).
    */
   private def evalJsIsolatedAwait(
     ctx: Context,
-    code: String
+    code: String,
+    run: ScriptRun
   ): Value = {
     // bind the code so JS can eval it
     ctx.getBindings(language).putMember(CodeBindingName, code)
 
-    // async IIFE so top-level `await` works inside the snippet
+    // async IIFE: a returned promise is awaited (eval'd code itself can't use `await`)
     // eval(__code) returns the completion value (last expression)
     val promise = ctx.eval(language, s"(async () => { return eval($CodeBindingName); })()")
 
@@ -183,6 +142,7 @@ final private class GraalJsPool(
         fut.completeExceptionally(new JsRejection(args.headOption.getOrElse(Value.asValue(null)))); null
       }
     }
+    run.onStop(() => fut.completeExceptionally(new CancellationException("The script was stopped.")))
     promise.invokeMember("then", onFulfilled, onRejected)
 
     try fut.get()

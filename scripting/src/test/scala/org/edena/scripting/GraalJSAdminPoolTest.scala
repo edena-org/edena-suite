@@ -462,5 +462,8 @@ class GraalJSAdminPoolTest
     result.right.get should include("value1 and 2")
   }
 
-
+  // no allowAllAccess here: host class lookup is denied, as before it was set explicitly
+  it should "not have host class lookup" in {
+    graalJsPool.evalToString("typeof Java") shouldBe Right("undefined")
+  }
 }
