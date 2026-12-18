@@ -41,6 +41,33 @@ abstract class ElasticCrudStore[E, ID](
     handleExceptions
   )
 
+  /**
+   * Atomically updates an existing document (`_update`) only if its current `_seq_no` and
+   * `_primary_term` match `expected` (`if_seq_no` + `if_primary_term`). Returns
+   * `Some((id, newVersion))` if updated, or `None` on HTTP 409 version conflict.
+   */
+  protected def updateIfMatchAux(
+    entity: E,
+    expected: ElasticDocVersion
+  ): Future[Option[(ID, ElasticDocVersion)]] = {
+    val (updateDef, id) = createUpdateDefWithId(entity)
+
+    client execute (
+      updateDef
+        .copy(ifSeqNo = Some(expected.seqNo), ifPrimaryTerm = Some(expected.primaryTerm))
+        .refresh(asNative(setting.updateRefresh))
+    ) map { response =>
+      if (response.isError && response.status == 409)
+        None
+      else {
+        val res = getResultOrError(response, "updateIfMatch")
+        Some((id, ElasticDocVersion(res.seqNo, res.primaryTerm)))
+      }
+    }
+  }.recover(
+    handleExceptions
+  )
+
   override def update(entities: Traversable[E]): Future[Traversable[ID]] = {
     val updateDefAndIds = entities map createUpdateDefWithId
 
@@ -102,6 +129,32 @@ abstract class ElasticCrudStore[E, ID](
     } map { response =>
       checkError(response, "delete")
       ()
+    }
+  }.recover(
+    handleExceptions
+  )
+
+  /**
+   * Atomically deletes a document only if its current `_seq_no` and `_primary_term` match
+   * `expected` (`if_seq_no` + `if_primary_term`). Returns `true` if deleted, or `false` on
+   * HTTP 409 version conflict or if the document is already absent (`not_found`).
+   */
+  protected def deleteIfMatchAux(
+    id: ID,
+    expected: ElasticDocVersion
+  ): Future[Boolean] = {
+    client execute {
+      ElasticDsl
+        .deleteById(index, stringId(id))
+        .ifSeqNo(expected.seqNo)
+        .ifPrimaryTerm(expected.primaryTerm) refresh asNative(setting.deleteRefresh)
+    } map { response =>
+      if (response.isError && response.status == 409)
+        false
+      else {
+        val res = getResultOrError(response, "deleteIfMatch")
+        res.result == "deleted"
+      }
     }
   }.recover(
     handleExceptions

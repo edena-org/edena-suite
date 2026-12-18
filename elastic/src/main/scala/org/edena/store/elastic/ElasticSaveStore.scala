@@ -39,6 +39,54 @@ abstract class ElasticSaveStore[E, ID](
     handleExceptions
   )
 
+  /**
+   * Atomically creates a document only if no document with its id currently exists
+   * (`op_type=create`). Returns `Some((id, version))` if created, or `None` on HTTP 409
+   * conflict.
+   */
+  protected def saveIfAbsentAux(entity: E): Future[Option[(ID, ElasticDocVersion)]] = {
+    val (saveDef, id) = createSaveDefWithId(entity)
+
+    client execute (saveDef.createOnly(true) refresh asNative(setting.saveRefresh)) map {
+      response =>
+        if (response.isError && response.status == 409)
+          None
+        else {
+          val res = getResultOrError(response, "saveIfAbsent")
+          Some((id, ElasticDocVersion(res.seqNo, res.primaryTerm)))
+        }
+    }
+  }.recover(
+    handleExceptions
+  )
+
+  /**
+   * Atomically replaces an existing document only if its current `_seq_no` and `_primary_term`
+   * match `expected` (`if_seq_no` + `if_primary_term`). Returns `Some((id, newVersion))` if
+   * updated, or `None` on HTTP 409 version conflict.
+   */
+  protected def saveIfMatchAux(
+    entity: E,
+    expected: ElasticDocVersion
+  ): Future[Option[(ID, ElasticDocVersion)]] = {
+    val (saveDef, id) = createSaveDefWithId(entity)
+
+    client execute (
+      saveDef
+        .ifSeqNo(expected.seqNo)
+        .ifPrimaryTerm(expected.primaryTerm) refresh asNative(setting.saveRefresh)
+    ) map { response =>
+      if (response.isError && response.status == 409)
+        None
+      else {
+        val res = getResultOrError(response, "saveIfMatch")
+        Some((id, ElasticDocVersion(res.seqNo, res.primaryTerm)))
+      }
+    }
+  }.recover(
+    handleExceptions
+  )
+
   override def save(entities: Traversable[E]): Future[Traversable[ID]] = {
     val saveDefAndIds = entities map createSaveDefWithId
 

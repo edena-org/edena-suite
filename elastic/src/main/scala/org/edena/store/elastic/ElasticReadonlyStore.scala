@@ -203,6 +203,12 @@ abstract class ElasticReadonlyStore[E, ID](
     id: ID,
     sourceFilter: Option[SourceFilter]
   ): Future[Option[E]] =
+    getWithVersionAux(id, sourceFilter).map(_.map(_.entity))
+
+  protected def getWithVersionAux(
+    id: ID,
+    sourceFilter: Option[SourceFilter]
+  ): Future[Option[ElasticVersionedDoc[E]]] =
     client.execute {
       val req = ElasticDsl.get(index, stringId(id))
       sourceFilter.fold(req) { sf =>
@@ -216,7 +222,9 @@ abstract class ElasticReadonlyStore[E, ID](
       }
     }.map { response =>
       val result = getResultOrError(response, "get")
-      serializeGetResult(result)
+      serializeGetResult(result).map(entity =>
+        ElasticVersionedDoc(entity, ElasticDocVersion(result.seqNo, result.primaryTerm))
+      )
     }
 
   override def find(

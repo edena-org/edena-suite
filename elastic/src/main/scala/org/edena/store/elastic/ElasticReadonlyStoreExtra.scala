@@ -68,6 +68,24 @@ trait ElasticReadonlyStoreExtra[E, ID] {
    */
   def get(id: ID, sourceFilter: SourceFilter): Future[Option[E]]
 
+  /**
+   * Reads a document by id together with its Elasticsearch optimistic-concurrency coordinates
+   * (`_seq_no` and `_primary_term`), for use with `saveIfMatch`, `updateIfMatch`, and
+   * `deleteIfMatch`.
+   */
+  def getWithVersion(id: ID): Future[Option[ElasticVersionedDoc[E]]] =
+    Future.failed(new UnsupportedOperationException("getWithVersion is not implemented"))
+
+  /**
+   * `getWithVersion` with a server-side `_source` include/exclude filter (same projection
+   * semantics as `get(id, sourceFilter)`).
+   */
+  def getWithVersion(
+    id: ID,
+    sourceFilter: SourceFilter
+  ): Future[Option[ElasticVersionedDoc[E]]] =
+    Future.failed(new UnsupportedOperationException("getWithVersion is not implemented"))
+
   def getMappings: Future[Map[String, Map[String, Any]]]
 
   /**
@@ -474,6 +492,15 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
 
   override def get(id: ID, sourceFilter: SourceFilter): Future[Option[E]] =
     getAux(id, Some(sourceFilter))
+
+  override def getWithVersion(id: ID): Future[Option[ElasticVersionedDoc[E]]] =
+    getWithVersionAux(id, None)
+
+  override def getWithVersion(
+    id: ID,
+    sourceFilter: SourceFilter
+  ): Future[Option[ElasticVersionedDoc[E]]] =
+    getWithVersionAux(id, Some(sourceFilter))
 
   override def getMappings: Future[Map[String, Map[String, Any]]] =
     for {
