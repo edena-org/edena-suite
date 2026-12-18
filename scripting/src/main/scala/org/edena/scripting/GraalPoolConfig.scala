@@ -34,8 +34,8 @@ import scala.concurrent.duration.FiniteDuration
  * @param evalTimeout
  *   The time limit of an eval (from its start in a context), unless the eval sets its own
  *   ([[EvalOptions.timeout]]). An eval running out of it is stopped by closing its context (its
- *   outcome is [[ScriptOutcome.TimedOut]]). None (the default): no limit. Can be set for all pools of
- *   a language via `graalvm.<js|python>.eval_timeout`.
+ *   outcome is [[ScriptOutcome.TimedOut]]). None (the default): for the Guice
+ *   pools `graalvm.<js|python>.eval_timeout` (1 hour, `null` for no limit), otherwise no limit.
  * @param allowHostClassLookup
  *   Whether scripts may look up host (Java) classes by name. Set explicitly on the context, so an
  *   `allowAllAccess(true)` in `extendContextBuilder` doesn't turn it on. Default false.
