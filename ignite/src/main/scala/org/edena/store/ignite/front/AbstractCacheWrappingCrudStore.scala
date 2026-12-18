@@ -305,7 +305,7 @@ abstract class AbstractCacheWrappingCrudStore[ID: ClassTag, E, CACHE_ID, CACHE_E
       criteria.flatMap(toSqlCriterionAndArgs) match {
         case Nil => None
         case sqlCriteriaWithArgs =>
-          val connectedClause = sqlCriteriaWithArgs.map(_._1).mkString(s" $separator ")
+          val connectedClause = AbstractCacheWrappingCrudStore.joinSql(sqlCriteriaWithArgs.map(_._1), separator)
           val args = sqlCriteriaWithArgs.map(_._2).flatten
           Some((connectedClause, args))
       }
@@ -314,6 +314,26 @@ abstract class AbstractCacheWrappingCrudStore[ID: ClassTag, E, CACHE_ID, CACHE_E
       case c: And               => sqlAndArgsAux(c.criteria, "and")
       case c: Or                => sqlAndArgsAux(c.criteria, "or")
       case NoCriterion          => None
+
+      case c: Not =>
+        // a condition on an unknown field is left out, so its negation would match nothing or the wrong items
+        val unknownFieldNames =
+          c.fieldNames.filterNot(name => fieldNameTypeMap.contains(escapeIgniteFieldName(name)))
+        if (unknownFieldNames.nonEmpty)
+          throw new IllegalArgumentException(
+            s"A negated criterion has fields unknown in the cache of '$entityName': ${unknownFieldNames.mkString(", ")}."
+          )
+
+        toSqlCriterionAndArgs(c.criterion) match {
+          case Some((clause, args)) => Some((AbstractCacheWrappingCrudStore.negateSql(clause), args))
+          case None                 => Some(("1 = 0", Nil)) // the negation of no condition matches nothing
+        }
+
+      case c: NestedCriterion =>
+        throw new IllegalArgumentException(
+          s"A nested criterion (on '${c.path}') isn't supported by the cache of '$entityName'."
+        )
+
       case c: ValueCriterion[_] => toSimpleSqlCriterionAndArgs(c)
     }
   }
@@ -587,4 +607,15 @@ object AbstractCacheWrappingCrudStore {
     lowerCaseColumnNames: Set[String]
   ): Boolean =
     identifierPattern.matches(fieldName) && lowerCaseColumnNames.contains(fieldName.toLowerCase)
+
+  /** Connects SQL conditions by "and" / "or", in parentheses, since "and" binds stronger than "or". */
+  private[front] def joinSql(
+    clauses: Seq[String],
+    separator: String
+  ): String =
+    if (clauses.size == 1) clauses.head else clauses.mkString("(", s" $separator ", ")")
+
+  /** Negates an SQL condition. One that's null (as a comparison with a null value) counts as not matching. */
+  private[front] def negateSql(clause: String): String =
+    s"not coalesce(($clause), false)"
 }

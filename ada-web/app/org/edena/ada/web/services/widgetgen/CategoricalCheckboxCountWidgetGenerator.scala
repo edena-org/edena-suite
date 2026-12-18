@@ -55,6 +55,8 @@ private class CategoricalCheckboxCountWidgetGenerator(criterion: Criterion) exte
         criterion match {
           case c: And => c.criteria.flatMap(fieldValueCriteriaAux)
           case c: Or => c.criteria.flatMap(fieldValueCriteriaAux)
+          // its values aren't those checked
+          case _: Not | _: NestedCriterion => Nil
           case NoCriterion => Nil
           case c: ValueCriterion[_] => if (c.fieldName == spec.fieldName) Seq(c) else Nil
         }

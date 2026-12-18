@@ -112,6 +112,12 @@ private class TransientLocalFieldStore(fields: Seq[Field]) extends FieldStore {
       case c: Or =>
         c.criteria.exists(matches(_, field))
 
+      case c: Not =>
+        !matches(c.criterion, field)
+
+      case c: NestedCriterion =>
+        throw new EdenaDataStoreException(s"Filtering of fields by a nested criterion (on '${c.path}') unsupported.")
+
       case NoCriterion =>
         true
 

@@ -191,7 +191,7 @@ abstract class SubordinateObjectMongoCrudStore[E: Format, ID: Format, ROOT_E: Fo
     * @return Number of matching elements.
     */
   override def count(criterion: Criterion): Future[Int] = {
-    val subCriterion = criterion.copyWithFieldNamePrefix(listName)
+    val subCriterion = criterion.mapFieldNames(listName + "." + _)
 
     val referencedFieldNames = (Seq(rootIdentity.name, listName + "." + identity.name) ++ subCriterion.fieldNames).toSet.toSeq
 
@@ -278,7 +278,7 @@ abstract class SubordinateObjectMongoCrudStore[E: Format, ID: Format, ROOT_E: Fo
   ): Future[Traversable[JsValue]] = {
     val page: Option[Int] = None
 
-    val subCriterion = criterion.copyWithFieldNamePrefix(listName)
+    val subCriterion = criterion.mapFieldNames(listName + "." + _)
 
     val fullSort =
       sort.map(
@@ -319,29 +319,4 @@ abstract class SubordinateObjectMongoCrudStore[E: Format, ID: Format, ROOT_E: Fo
   }
 
   override def flushOps = rootStore.flushOps
-
-  private implicit class CriterionExt[T](criterion: Criterion) {
-    def copyWithFieldNamePrefix(prefix: String): Criterion = {
-      def newFieldName(c: ValueCriterion[_]) = prefix + "." + c.fieldName
-
-      criterion match {
-        case x: EqualsCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: EqualsNullCriterion => x.copy(fieldName = newFieldName(x))
-        case x: RegexEqualsCriterion => x.copy(fieldName = newFieldName(x))
-        case x: RegexNotEqualsCriterion => x.copy(fieldName = newFieldName(x))
-        case x: ContainsWordsCriterion => x.copy(fieldName = newFieldName(x))
-        case x: NotEqualsCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: NotEqualsNullCriterion => x.copy(fieldName = newFieldName(x))
-        case x: InCriterion[_] => x.copy(fieldName = newFieldName(x))
-        case x: NotInCriterion[_] => x.copy(fieldName = newFieldName(x))
-        case x: GreaterCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: GreaterEqualCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: LessCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: LessEqualCriterion[T] => x.copy(fieldName = newFieldName(x))
-        case x: And => And(x.criteria.map(_.copyWithFieldNamePrefix(prefix)))
-        case x: Or => Or(x.criteria.map(_.copyWithFieldNamePrefix(prefix)))
-        case NoCriterion => NoCriterion
-      }
-    }
-  }
 }

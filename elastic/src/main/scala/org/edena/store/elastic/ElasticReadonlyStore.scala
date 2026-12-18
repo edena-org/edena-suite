@@ -33,6 +33,7 @@ import com.sksamuel.elastic4s.requests.common.{
   RefreshPolicy => ElasticRefreshPolicy
 }
 import com.sksamuel.elastic4s.requests.searches.queries.compound.BoolQuery
+import com.sksamuel.elastic4s.requests.searches.queries.matches.{MatchAllQuery, MatchNoneQuery}
 import com.sksamuel.elastic4s.requests.searches.term.{TermQuery, TermsQuery}
 import com.sksamuel.elastic4s.requests.bulk.{BulkResponse, BulkResponseItem}
 import com.sksamuel.elastic4s.requests.cluster.ClusterHealthRequest
@@ -676,27 +677,79 @@ abstract class ElasticReadonlyStore[E, ID](
     }
 
   protected def toQuery(criterion: Criterion): Option[Query] =
-    criterion match {
-      case c: And =>
-        c.criteria.flatMap(toQuery) match {
-          case Nil     => None
-          case queries => Some(ElasticDsl.must(queries))
-        }
+    toQueryWith(criterion)(toSimpleQuery(_, _))
 
-      case c: Or =>
-        c.criteria.flatMap(toQuery) match {
-          case Nil     => None
-          case queries => Some(ElasticDsl.should(queries))
-        }
+  /**
+   * Translates a criterion, its value criteria by `toValueQuery`, which gets the nested path whose item the criterion is
+   * evaluated on (its scope, see [[NestedCriterion]]), or None for the document.
+   */
+  protected def toQueryWith(
+    criterion: Criterion
+  )(
+    toValueQuery: (ValueCriterion[Any], Option[String]) => Query
+  ): Option[Query] = {
+    def translate(
+      criterion: Criterion,
+      scope: Option[String]
+    ): Option[Query] =
+      criterion match {
+        case c: And =>
+          c.criteria.flatMap(translate(_, scope)) match {
+            case Nil     => None
+            case queries => Some(ElasticDsl.must(queries))
+          }
 
-      case NoCriterion => None
+        case c: Or =>
+          c.criteria.flatMap(translate(_, scope)) match {
+            case Nil     => None
+            case queries => Some(ElasticDsl.should(queries))
+          }
 
-      case c: ValueCriterion[_] =>
-        val query = toSimpleQuery(c)
-        Some(query)
-    }
+        // no condition matches everything, so its negation nothing (dropping it would match everything)
+        case c: Not =>
+          val query: Query = translate(c.criterion, scope) match {
+            case Some(negated) => BoolQuery().not(negated)
+            case None          => MatchNoneQuery()
+          }
+          Some(query)
 
-  protected def toSimpleQuery[T, V](criterion: ValueCriterion[Any]): Query = {
+        case c: NestedCriterion =>
+          val path = toDBFieldName(c.path)
+          if (!nestedFieldNames.contains(path))
+            throw new IllegalArgumentException(
+              s"A nested criterion needs a nested field, but '${c.path}' isn't one in the index '$indexName'."
+            )
+
+          val itemQuery = translate(c.criterion, Some(path)).getOrElse(MatchAllQuery())
+          Some(wrapInNestedQueries(getNestedPaths(path) :+ path, scope, itemQuery))
+
+        case NoCriterion => None
+
+        case c: ValueCriterion[_] =>
+          Some(toValueQuery(c, scope))
+      }
+
+    translate(criterion, None)
+  }
+
+  /**
+   * Wraps a query in a NestedQuery for each of the nested paths (from the outermost) below the scope, e.g.
+   * "addresses.city.name" with nested "addresses" and "addresses.city" becomes nested("addresses",
+   * nested("addresses.city", query)), and only nested("addresses.city", query) in the scope "addresses".
+   */
+  protected def wrapInNestedQueries(
+    nestedPaths: Seq[String],
+    scope: Option[String],
+    query: Query
+  ): Query =
+    nestedPaths
+      .filter(path => scope.forall(scopePath => path.startsWith(scopePath + ".")))
+      .foldRight(query)(NestedQuery(_, _))
+
+  protected def toSimpleQuery[T, V](
+    criterion: ValueCriterion[Any],
+    scope: Option[String] = None
+  ): Query = {
     val fieldName = toDBFieldName(criterion.fieldName)
 
     val qDef = criterion match {
@@ -740,17 +793,7 @@ abstract class ElasticReadonlyStore[E, ID](
         RangeQuery(fieldName) lte toDBValue(c.value).toString
     }
 
-    // Wrap in nestedQuery for each nested level (supports multi-level nesting)
-    // E.g., "addresses.city.name" with nested "addresses" and "addresses.city"
-    // becomes: nestedQuery("addresses", nestedQuery("addresses.city", qDef))
-    val nestedPaths = getNestedPaths(fieldName)
-    nestedPaths.foldRight(qDef) {
-      (
-        path,
-        query
-      ) =>
-        NestedQuery(path, query)
-    }
+    wrapInNestedQueries(getNestedPaths(fieldName), scope, qDef)
   }
 
   /**

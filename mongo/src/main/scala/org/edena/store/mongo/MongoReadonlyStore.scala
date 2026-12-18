@@ -252,6 +252,17 @@ class MongoReadonlyStore[E: Format, ID: Format](
       case c: Or =>
         bulkConditionAux(c.criteria, "$or")
 
+      // the negation of no condition ({}) matches nothing
+      case c: Not =>
+        val negated = toMongoCondition(c.criterion).getOrElse(Json.obj())
+        Some(Json.obj("$nor" -> Json.arr(negated)))
+
+      // inside $elemMatch the names are relative to the item; no condition ({}): the list has an item
+      case c: NestedCriterion =>
+        val itemCriterion = c.criterion.mapFieldNames(_.stripPrefix(c.path + "."))
+        val itemCondition = toMongoCondition(itemCriterion).getOrElse(Json.obj())
+        Some(Json.obj(c.path -> Json.obj("$elemMatch" -> itemCondition)))
+
       case NoCriterion => None
 
       case c: ValueCriterion[_] =>

@@ -117,7 +117,10 @@ private[elastic] final class ElasticJsonCrudStoreImpl @Inject()(
 
   // A term/regexp/range query on analyzed text would compare tokens, not the original value.
   // Reject it explicitly instead of returning misleading equality or inequality results.
-  override protected def toSimpleQuery[T, V](criterion: ValueCriterion[Any]) = {
+  override protected def toSimpleQuery[T, V](
+    criterion: ValueCriterion[Any],
+    scope: Option[String]
+  ) = {
     if (isTextField(criterion.fieldName)) {
       criterion match {
         case _: ContainsWordsCriterion | _: EqualsNullCriterion | _: NotEqualsNullCriterion =>
@@ -127,7 +130,7 @@ private[elastic] final class ElasticJsonCrudStoreImpl @Inject()(
           )
       }
     }
-    super.toSimpleQuery[T, V](criterion)
+    super.toSimpleQuery[T, V](criterion, scope)
   }
 
   override protected def toDBValue(value: Any): Any =

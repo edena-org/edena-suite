@@ -3,6 +3,7 @@ package org.edena.store.elastic.json.omnisearch.nested
 import akka.actor.ActorSystem
 import akka.stream.Materializer
 import org.edena.core.store.Criterion._
+import org.edena.core.store.{ContainsWordsCriterion, Criterion, NestedCriterion, Not}
 import org.edena.core.store.ValueMapAux._
 import akka.stream.scaladsl.Sink
 import org.edena.store.elastic.{ElasticBaseTest, FullTextSearchSettings, FullTextSearchType, KnnResult, KnnSearchSettings}
@@ -603,6 +604,32 @@ class NestedOmniSearchTest extends AsyncFlatSpec
 
       climate shouldBe empty
       titles(quantum) shouldBe Seq("Quantum Computing Frontiers")
+    }
+  }
+
+  it should "narrow nested kNN with conditions on a single section, and with their negation" in {
+    // the climate article has both words, in different sections; the quantum one in none
+    val words = ContainsWordsCriterion("sections.title", "data") AND ContainsWordsCriterion("sections.text", "climate")
+    val otherWords = ContainsWordsCriterion("sections.title", "data") AND ContainsWordsCriterion("sections.text", "predict")
+
+    def search(requiredCriterion: Criterion) =
+      store.findAsValueMapOmni(
+        vectorField = Some("sections.embedding"),
+        knnQueryVector = Some(queryVector),
+        knnSettings = KnnSearchSettings(k = 10, numCandidates = Some(100)),
+        requiredCriterion = requiredCriterion
+      ).map(titles(_).toSet)
+
+    for {
+      separate <- search(otherWords)
+      sameSection <- search(NestedCriterion("sections", words))
+      noSection <- search(NestedCriterion("sections", otherWords))
+      negated <- search(Not(NestedCriterion("sections", words)) AND ("category" #== "science"))
+    } yield {
+      separate shouldBe Set("Climate Science Advances")
+      sameSection shouldBe Set("Climate Science Advances")
+      noSection shouldBe empty
+      negated shouldBe Set("Quantum Computing Frontiers")
     }
   }
 

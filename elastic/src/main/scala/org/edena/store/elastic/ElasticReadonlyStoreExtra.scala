@@ -710,22 +710,8 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
     fuzzyField: String,
     fuzzySearchSettings: FuzzySearchSettings
   ): Option[Query] =
-    criterion match {
-      case c: And =>
-        c.criteria.flatMap(toQueryFuzzy(_, fuzzyField, fuzzySearchSettings)) match {
-          case Nil     => None
-          case queries => Some(ElasticDsl.must(queries))
-        }
-
-      case c: Or =>
-        c.criteria.flatMap(toQueryFuzzy(_, fuzzyField, fuzzySearchSettings)) match {
-          case Nil     => None
-          case queries => Some(ElasticDsl.should(queries))
-        }
-
-      case NoCriterion => None
-
-      case EqualsCriterion(fieldName, value) if fieldName == fuzzyField =>
+    toQueryWith(criterion) {
+      case (EqualsCriterion(fieldName, value), scope) if fieldName == fuzzyField =>
         val defaultSettings = setting.fuzzySearchSettings
         val query = FuzzyQuery(fuzzyField, value)
           .setIfDefined(
@@ -748,11 +734,10 @@ trait ElasticReadonlyStoreExtraImpl[E, ID] extends ElasticReadonlyStoreExtra[E, 
             _.prefixLength(_: Int),
             fuzzySearchSettings.prefixLength.orElse(defaultSettings.prefixLength)
           )
-        Some(query)
+        wrapInNestedQueries(getNestedPaths(toDBFieldName(fieldName)), scope, query)
 
-      case c: ValueCriterion[_] =>
-        val query = toSimpleQuery(c)
-        Some(query)
+      case (c, scope) =>
+        toSimpleQuery(c, scope)
     }
 
   // ==================== kNN Vector Search Methods ====================
